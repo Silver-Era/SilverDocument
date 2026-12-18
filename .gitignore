@@ -1,0 +1,64 @@
+# =============================================================================
+# 白银文档 —— 顶层仓库忽略规则
+# =============================================================================
+
+# Visual Studio 临时文件与个人设置
+.vs/
+*.user
+*.suo
+*.dbmdl
+*.jfm
+*.opendb
+*.VC.opendb
+*.vcxproj.user
+*.sln.docstates
+
+# 构建输出目录
+out/
+build/
+cmake-build-*/
+Debug/
+Release/
+x64/
+x86/
+[Bb]in/
+[Oo]bj/
+
+# CMake 本地配置与生成文件
+CMakeSettings.json
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+
+# 编译产物
+*.obj
+*.exe
+*.dll
+*.pdb
+*.ilk
+*.lib
+*.exp
+*.ipch
+*.tlog
+*.lastbuildstate
+*.iobj
+*.ipdb
+
+# IDE 配置
+.vscode/
+.idea/
+
+# 其他临时文件
+*.log
+*.tmp
+*.cache
+~$*
+imgui.ini
+
+# agent 本地配置
+.cyrene/
+.trae/
+
+# 任务报告与项目导航归工作站管理，项目仓库不收录
+任务报告合集/
+项目导航合集/
