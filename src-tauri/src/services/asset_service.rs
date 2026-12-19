@@ -76,6 +76,14 @@ pub fn asset_blob_path(session: &mut LibrarySession, hash: &str) -> Result<Strin
     Ok(path.to_string_lossy().into_owned())
 }
 
+// 读取附件二进制内容与 MIME（供自定义协议与预览使用）
+pub fn asset_bytes(session: &mut LibrarySession, hash: &str) -> Result<(String, Vec<u8>), AppError> {
+    let meta = session.store.load_asset_meta(hash)?;
+    let path = session.store.paths().asset_blob_file(hash, &meta.ext)?;
+    let bytes = fs::read(&path).map_err(|err| AppError::io(&path, err))?;
+    Ok((meta.mime, bytes))
+}
+
 // 流式计算文件 BLAKE3 哈希
 fn hash_file(path: &Path) -> Result<String, AppError> {
     let mut file = File::open(path).map_err(|err| AppError::io(path, err))?;

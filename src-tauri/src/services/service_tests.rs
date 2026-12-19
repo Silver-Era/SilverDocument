@@ -412,17 +412,63 @@ fn asset_import_copies_deduplicates_and_indexes() {
     assert_ne!(other.hash, first.hash);
     assert_eq!(other.ext, "bin");
 
-    let (asset_count, blob_path) = state
+    let (asset_count, blob_path, bytes_result) = state
         .with_session(|session| {
             let blob_path = asset_service::asset_blob_path(session, &first.hash)?;
             let info = asset_service::asset_info(session, &first.hash)?;
             assert_eq!(info, first);
-            Ok((session.index.asset_count()?, blob_path))
+            let bytes_result = asset_service::asset_bytes(session, &first.hash)?;
+            Ok((session.index.asset_count()?, blob_path, bytes_result))
         })
         .expect("查询附件失败");
     assert_eq!(asset_count, 2);
     assert!(Path::new(&blob_path).is_file());
     assert_eq!(fs::read(&blob_path).expect("读取附件失败"), "相同内容".as_bytes());
+    assert_eq!(bytes_result.0, "text/plain");
+    assert_eq!(bytes_result.1, "相同内容".as_bytes());
+    assert_error_code(
+        state.with_session(|session| asset_service::asset_bytes(session, &"0".repeat(64))),
+        "io",
+    );
+}
+
+#[test]
+fn document_with_attachment_records_index_reference() {
+    let (dir, state) = temp_state();
+    create_library_in(dir.path(), &state);
+    let source = dir.path().join("源码.rs");
+    fs::write(&source, "fn main() {}").expect("写入源文件失败");
+    let book = state
+        .with_session(|session| book_service::create_book(session, None, "书"))
+        .expect("创建书籍失败");
+    let document = state
+        .with_session(|session| document_service::create_document(session, &book.id, None, "文档"))
+        .expect("创建文档失败");
+    let asset = state
+        .with_session(|session| asset_service::import_asset(session, &source.to_string_lossy()))
+        .expect("导入附件失败");
+    let content = json!({
+        "type": "doc",
+        "content": [
+            {
+                "type": "attachment",
+                "attrs": {
+                    "hash": asset.hash,
+                    "name": asset.original_name,
+                    "mime": asset.mime,
+                    "size": asset.size,
+                    "ext": asset.ext
+                }
+            }
+        ]
+    });
+    state
+        .with_session(|session| document_service::save_document(session, &document.id, None, content))
+        .expect("保存带附件文档失败");
+    let hashes = state
+        .with_session(|session| session.index.document_asset_hashes(&document.id))
+        .expect("查询附件引用失败");
+    assert_eq!(hashes, vec![asset.hash]);
 }
 
 #[test]

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { JSONContent } from "@tiptap/core";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -65,12 +65,6 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
     },
     [],
   );
-
-  useEffect(() => {
-    return () => {
-      editor?.destroy();
-    };
-  }, [editor]);
 
   if (!editor)
     return <div className="editor-loading">编辑器准备中…</div>;

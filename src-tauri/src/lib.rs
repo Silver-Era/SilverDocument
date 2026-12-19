@@ -4,7 +4,6 @@ pub mod infra;
 pub mod services;
 pub mod storage;
 
-use crate::infra::error::AppError;
 use services::library_service::AppState;
 use tauri::Manager;
 
@@ -19,15 +18,12 @@ pub fn run() {
             let hash = path.split('/').next().unwrap_or_default();
             let state = ctx.app_handle().state::<AppState>();
             let loaded = state.with_session(|session| {
-                let meta = session.store.load_asset_meta(hash)?;
-                let blob_path = session.store.paths().asset_blob_file(hash, &meta.ext)?;
-                let bytes = std::fs::read(&blob_path).map_err(|err| AppError::io(&blob_path, err))?;
-                Ok((meta, bytes))
+                crate::services::asset_service::asset_bytes(session, hash)
             });
             match loaded {
-                Ok((meta, bytes)) => Response::builder()
+                Ok((mime, bytes)) => Response::builder()
                     .status(StatusCode::OK)
-                    .header(header::CONTENT_TYPE, meta.mime)
+                    .header(header::CONTENT_TYPE, mime)
                     .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
                     .body(bytes)
                     .unwrap_or_else(|_| {
