@@ -20,11 +20,11 @@ export function book_update(
   return invoke<Book>("book_update", { id, name, description });
 }
 
-// 移动书籍并校验环路
+// 移动书籍并校验环路；sort_order 为空时追加到目标同级末尾
 export function book_move(
   id: string,
   new_parent_id: string | null,
-  sort_order: number,
+  sort_order: number | null = null,
 ): Promise<Book> {
   return invoke<Book>("book_move", { id, new_parent_id, sort_order });
 }

@@ -135,6 +135,40 @@
   font-size: 13px;
 }
 
+.book-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: #fbfaf7;
+}
+
+.book-settings .desc-input {
+  flex: 1.2;
+}
+
+.book-move-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.book-move-row select {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  outline: none;
+}
+
+.book-move-row select:focus {
+  border-color: var(--color-accent);
+}
+
 .book-actions {
   display: flex;
   flex-wrap: wrap;

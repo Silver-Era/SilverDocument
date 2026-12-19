@@ -61,12 +61,12 @@ pub fn update_book(
     Ok(book)
 }
 
-// 移动书籍并校验环路
+// 移动书籍并校验环路；sort_order 为空时追加到目标同级末尾
 pub fn move_book(
     session: &mut LibrarySession,
     id: &str,
     new_parent_id: Option<String>,
-    sort_order: i64,
+    sort_order: Option<i64>,
 ) -> Result<Book, AppError> {
     let mut book = session.store.load_book(id)?;
     // 目标父书籍不能是自身
@@ -95,8 +95,21 @@ pub fn move_book(
                 .and_then(|item| item.parent_id.as_deref());
         }
     }
+    // 未指定排序值时追加到目标父级同级末尾
+    let target_sort_order = match sort_order {
+        Some(value) => value,
+        None => books
+            .iter()
+            .filter(|item| {
+                item.id != book.id && item.parent_id.as_deref() == new_parent_id.as_deref()
+            })
+            .map(|item| item.sort_order)
+            .max()
+            .map(|value| value + 1)
+            .unwrap_or(0),
+    };
     book.parent_id = new_parent_id;
-    book.sort_order = sort_order;
+    book.sort_order = target_sort_order;
     book.updated_at = now_iso8601();
     session.store.save_book(&book)?;
     session.index.upsert_book(&book)?;

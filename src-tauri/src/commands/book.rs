@@ -37,7 +37,7 @@ pub fn book_move(
     state: State<'_, AppState>,
     id: String,
     new_parent_id: Option<String>,
-    sort_order: i64,
+    sort_order: Option<i64>,
 ) -> Result<Book, AppError> {
     state.with_session(|session| book_service::move_book(session, &id, new_parent_id, sort_order))
 }

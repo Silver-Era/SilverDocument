@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { book_create, book_delete, book_tree } from "../../shared/ipc/book";
+import { book_create, book_delete, book_move, book_tree, book_update } from "../../shared/ipc/book";
 import {
   document_create,
   document_delete,
@@ -15,6 +15,29 @@ import "./BookshelfView.css";
 // 将 ISO 时间裁剪为便于阅读的日期时间
 function format_time(value: string): string {
   return value.replace("T", " ").slice(0, 16);
+}
+
+// 收集指定子树全部节点 ID
+function collect_subtree_ids(node: BookTreeNode, out: Set<string>) {
+  out.add(node.id);
+  for (const child of node.children)
+    collect_subtree_ids(child, out);
+}
+
+// 展平可选的父书籍选项（排除当前子树）
+function collect_parent_options(
+  nodes: BookTreeNode[],
+  excluded: Set<string>,
+  depth = 0,
+  acc: { id: string; name: string; depth: number }[] = [],
+): { id: string; name: string; depth: number }[] {
+  for (const node of nodes) {
+    if (excluded.has(node.id))
+      continue;
+    acc.push({ id: node.id, name: node.name, depth });
+    collect_parent_options(node.children, excluded, depth + 1, acc);
+  }
+  return acc;
 }
 
 // 在书籍树中查找指定节点
@@ -93,6 +116,11 @@ export default function BookshelfView() {
   const [new_root_name, set_new_root_name] = useState("");
   // 新建子书籍名称
   const [new_child_name, set_new_child_name] = useState("");
+  // 当前书籍名称与简介编辑草稿
+  const [edit_name, set_edit_name] = useState("");
+  const [edit_description, set_edit_description] = useState("");
+  // 移动目标父书籍（空串表示书架顶层）
+  const [move_target, set_move_target] = useState("");
   // 新建文档标题
   const [new_doc_title, set_new_doc_title] = useState("");
   // 操作进行中标记
@@ -174,6 +202,64 @@ export default function BookshelfView() {
 
   // 当前选中书籍节点
   const selected_book = selected_book_id ? find_node(tree, selected_book_id) : null;
+
+  // 选中书籍变化或树刷新后同步编辑草稿
+  useEffect(() => {
+    if (selected_book) {
+      set_edit_name(selected_book.name);
+      set_edit_description(selected_book.description);
+      set_move_target(selected_book.parent_id ?? "");
+    }
+  }, [
+    selected_book?.id,
+    selected_book?.name,
+    selected_book?.description,
+    selected_book?.parent_id,
+  ]);
+
+  // 可作为新父级的书籍选项（排除自身及后代）
+  const parent_options = selected_book
+    ? (() => {
+        const excluded = new Set<string>();
+        collect_subtree_ids(selected_book, excluded);
+        return collect_parent_options(tree, excluded);
+      })()
+    : [];
+
+  // 保存书籍名称与简介
+  async function handle_save_book_info() {
+    if (!selected_book)
+      return;
+    const name = edit_name.trim();
+    if (!name)
+      return;
+    set_busy(true);
+    set_error(null);
+    try {
+      await book_update(selected_book.id, name, edit_description);
+      await load_tree();
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  // 移动书籍到指定父级（自动追加到末尾）
+  async function handle_move_book() {
+    if (!selected_book)
+      return;
+    set_busy(true);
+    set_error(null);
+    try {
+      await book_move(selected_book.id, move_target === "" ? null : move_target, null);
+      await load_tree();
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    } finally {
+      set_busy(false);
+    }
+  }
 
   // 新建根书籍
   async function handle_create_root() {
@@ -338,6 +424,62 @@ export default function BookshelfView() {
                   <p>{selected_book.description || `共 ${documents.length} 篇文档`}</p>
                 </div>
               </header>
+
+              <div className="book-settings">
+                <div className="create-row">
+                  <input
+                    type="text"
+                    value={edit_name}
+                    onChange={(event) => set_edit_name(event.target.value)}
+                    placeholder="书籍名称"
+                    disabled={busy}
+                  />
+                  <input
+                    type="text"
+                    className="desc-input"
+                    value={edit_description}
+                    onChange={(event) => set_edit_description(event.target.value)}
+                    placeholder="书籍简介（可选）"
+                    disabled={busy}
+                  />
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    onClick={handle_save_book_info}
+                    disabled={
+                      busy ||
+                      !edit_name.trim() ||
+                      (edit_name.trim() === selected_book.name &&
+                        edit_description.trim() === selected_book.description)
+                    }
+                  >
+                    保存信息
+                  </button>
+                </div>
+                <div className="book-move-row">
+                  <span className="muted-text">移动到</span>
+                  <select
+                    value={move_target}
+                    onChange={(event) => set_move_target(event.target.value)}
+                    disabled={busy}
+                  >
+                    <option value="">书架顶层</option>
+                    {parent_options.map((option) => (
+                      <option key={option.id} value={option.id}>
+                        {"　".repeat(option.depth) + option.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    onClick={handle_move_book}
+                    disabled={busy || (selected_book.parent_id ?? "") === move_target}
+                  >
+                    移动书籍
+                  </button>
+                </div>
+              </div>
 
               <div className="book-actions">
                 <div className="create-row">

@@ -150,17 +150,17 @@ fn move_book_rejects_cycles_and_allows_valid_move() {
         .expect("创建书籍失败");
 
     let move_self = state.with_session(|session| {
-        book_service::move_book(session, &book_a.id, Some(book_a.id.clone()), 0)
+        book_service::move_book(session, &book_a.id, Some(book_a.id.clone()), Some(0))
     });
     assert_error_code(move_self, "validation");
 
     let move_to_child = state.with_session(|session| {
-        book_service::move_book(session, &book_a.id, Some(book_b.id.clone()), 0)
+        book_service::move_book(session, &book_a.id, Some(book_b.id.clone()), Some(0))
     });
     assert_error_code(move_to_child, "validation");
 
     let moved = state
-        .with_session(|session| book_service::move_book(session, &book_b.id, None, 7))
+        .with_session(|session| book_service::move_book(session, &book_b.id, None, Some(7)))
         .expect("移动书籍失败");
     assert_eq!(moved.parent_id, None);
     assert_eq!(moved.sort_order, 7);
@@ -170,6 +170,15 @@ fn move_book_rejects_cycles_and_allows_valid_move() {
     assert_eq!(tree.len(), 2);
     assert_eq!(tree[0].book.id, book_a.id);
     assert_eq!(tree[1].book.id, book_b.id);
+
+    // 未指定排序值时追加到目标同级末尾
+    let moved_auto = state
+        .with_session(|session| {
+            book_service::move_book(session, &book_b.id, Some(book_a.id.clone()), None)
+        })
+        .expect("自动排序移动失败");
+    assert_eq!(moved_auto.parent_id, Some(book_a.id.clone()));
+    assert_eq!(moved_auto.sort_order, 0);
 }
 
 #[test]
