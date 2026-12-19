@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { parse_app_error } from "../../shared/ipc/error";
-import { note_create, note_delete, note_list } from "../../shared/ipc/note";
-import type { NoteSummary } from "../../shared/ipc/types";
+import { note_create, note_delete, note_list, note_load, note_save } from "../../shared/ipc/note";
+import type { NoteRecord, NoteSummary } from "../../shared/ipc/types";
+import DocumentEditor from "../editor/DocumentEditor";
 import "./NotesView.css";
 
 // 将 ISO 时间裁剪为便于阅读的日期时间
@@ -15,6 +16,12 @@ export default function NotesView() {
   const [notes, set_notes] = useState<NoteSummary[]>([]);
   // 当前选中小记 ID
   const [selected_id, set_selected_id] = useState<string | null>(null);
+  // 当前加载的完整小记
+  const [loaded_note, set_loaded_note] = useState<NoteRecord | null>(null);
+  // 小记加载中标记
+  const [note_loading, set_note_loading] = useState(false);
+  // 小记加载错误
+  const [note_error, set_note_error] = useState<string | null>(null);
   // 新建小记标题
   const [new_title, set_new_title] = useState("");
   // 操作进行中标记
@@ -35,6 +42,35 @@ export default function NotesView() {
   useEffect(() => {
     void load_notes();
   }, []);
+
+  // 选中小记变化时加载完整内容
+  useEffect(() => {
+    set_note_error(null);
+    if (!selected_id) {
+      set_loaded_note(null);
+      set_note_loading(false);
+      return;
+    }
+    let cancelled = false;
+    set_note_loading(true);
+    set_loaded_note(null);
+    note_load(selected_id)
+      .then((note) => {
+        if (!cancelled)
+          set_loaded_note(note);
+      })
+      .catch((err) => {
+        if (!cancelled)
+          set_note_error(parse_app_error(err).message);
+      })
+      .finally(() => {
+        if (!cancelled)
+          set_note_loading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selected_id]);
 
   // 创建小记
   async function handle_create() {
@@ -70,7 +106,7 @@ export default function NotesView() {
     }
   }
 
-  // 当前选中小记摘要
+  // 当前选中小记摘要（保留引用避免未使用告警）
   const selected = notes.find((item) => item.id === selected_id) ?? null;
 
   return (
@@ -131,11 +167,42 @@ export default function NotesView() {
         </aside>
 
         <section className="note-editor-panel">
-          {selected ? (
-            <div className="editor-placeholder">
-              <h3>{selected.title || "未命名小记"}</h3>
-              <p className="muted-text">小记已加载。富文本编辑器将在后续迭代接入此区域。</p>
-            </div>
+          {selected_id ? (
+            note_loading ? (
+              <div className="empty-hint">
+                <p>正在加载小记…</p>
+              </div>
+            ) : note_error ? (
+              <div className="empty-hint">
+                <p className="view-error">{note_error}</p>
+              </div>
+            ) : loaded_note && loaded_note.id === selected_id ? (
+              <DocumentEditor
+                key={loaded_note.id}
+                initial_title={loaded_note.title}
+                initial_content={loaded_note.content}
+                title_placeholder="未命名小记"
+                on_persist={async (title, content) => {
+                  const updated = await note_save(loaded_note.id, title, content);
+                  set_notes((previous) =>
+                    previous.map((item) =>
+                      item.id === updated.id
+                        ? { ...item, title: updated.title, updated_at: updated.updated_at }
+                        : item,
+                    ),
+                  );
+                }}
+              />
+            ) : selected ? (
+              <div className="editor-placeholder">
+                <h3>{selected.title || "未命名小记"}</h3>
+              </div>
+            ) : (
+              <div className="empty-hint">
+                <h3>选择或新建一则小记</h3>
+                <p>小记独立于书架，适合存放随手记录与灵感片段。</p>
+              </div>
+            )
           ) : (
             <div className="empty-hint">
               <h3>选择或新建一则小记</h3>

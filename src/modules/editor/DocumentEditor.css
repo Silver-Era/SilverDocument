@@ -1,0 +1,47 @@
+.document-editor {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.document-editor-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.document-title-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 4px;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--color-ink);
+  outline: none;
+}
+
+.document-title-input:focus {
+  border-bottom-color: var(--color-accent);
+}
+
+.document-save-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.save-status {
+  color: var(--color-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.save-status[data-dirty="true"] {
+  color: var(--color-warning);
+}

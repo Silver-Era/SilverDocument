@@ -1,8 +1,15 @@
 import { useEffect, useState } from "react";
 import { book_create, book_delete, book_tree } from "../../shared/ipc/book";
-import { document_create, document_delete, document_list } from "../../shared/ipc/document";
+import {
+  document_create,
+  document_delete,
+  document_list,
+  document_load,
+  document_save,
+} from "../../shared/ipc/document";
 import { parse_app_error } from "../../shared/ipc/error";
-import type { BookTreeNode, DocumentSummary } from "../../shared/ipc/types";
+import type { BookTreeNode, DocumentRecord, DocumentSummary } from "../../shared/ipc/types";
+import DocumentEditor from "../editor/DocumentEditor";
 import "./BookshelfView.css";
 
 // 将 ISO 时间裁剪为便于阅读的日期时间
@@ -76,6 +83,12 @@ export default function BookshelfView() {
   const [documents, set_documents] = useState<DocumentSummary[]>([]);
   // 当前选中文档 ID
   const [selected_doc_id, set_selected_doc_id] = useState<string | null>(null);
+  // 当前加载的完整文档
+  const [loaded_document, set_loaded_document] = useState<DocumentRecord | null>(null);
+  // 文档加载中标记
+  const [doc_loading, set_doc_loading] = useState(false);
+  // 文档加载错误
+  const [doc_error, set_doc_error] = useState<string | null>(null);
   // 新建根书籍名称
   const [new_root_name, set_new_root_name] = useState("");
   // 新建子书籍名称
@@ -129,10 +142,38 @@ export default function BookshelfView() {
     void load_documents(selected_book_id);
   }, [selected_book_id]);
 
+  // 选中文档变化时加载完整正文
+  useEffect(() => {
+    set_doc_error(null);
+    if (!selected_doc_id) {
+      set_loaded_document(null);
+      set_doc_loading(false);
+      return;
+    }
+    // 避免切换文档时旧请求回写
+    let cancelled = false;
+    set_doc_loading(true);
+    set_loaded_document(null);
+    document_load(selected_doc_id)
+      .then((document) => {
+        if (!cancelled)
+          set_loaded_document(document);
+      })
+      .catch((err) => {
+        if (!cancelled)
+          set_doc_error(parse_app_error(err).message);
+      })
+      .finally(() => {
+        if (!cancelled)
+          set_doc_loading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selected_doc_id]);
+
   // 当前选中书籍节点
   const selected_book = selected_book_id ? find_node(tree, selected_book_id) : null;
-  // 当前选中文档摘要
-  const selected_document = documents.find((item) => item.id === selected_doc_id) ?? null;
 
   // 新建根书籍
   async function handle_create_root() {
@@ -382,11 +423,41 @@ export default function BookshelfView() {
                 </aside>
 
                 <section className="doc-editor-panel">
-                  {selected_document ? (
-                    <div className="editor-placeholder">
-                      <h3>{selected_document.title}</h3>
-                      <p className="muted-text">文档已加载。富文本编辑器将在后续迭代接入此区域。</p>
-                    </div>
+                  {selected_doc_id ? (
+                    doc_loading ? (
+                      <div className="empty-hint">
+                        <p>正在加载文档…</p>
+                      </div>
+                    ) : doc_error ? (
+                      <div className="empty-hint">
+                        <p className="view-error">{doc_error}</p>
+                      </div>
+                    ) : loaded_document && loaded_document.id === selected_doc_id ? (
+                      <DocumentEditor
+                        key={loaded_document.id}
+                        initial_title={loaded_document.title}
+                        initial_content={loaded_document.content}
+                        on_persist={async (title, content) => {
+                          const updated = await document_save(loaded_document.id, title, content);
+                          set_documents((previous) =>
+                            previous.map((item) =>
+                              item.id === updated.id
+                                ? {
+                                    ...item,
+                                    title: updated.title,
+                                    updated_at: updated.updated_at,
+                                  }
+                                : item,
+                            ),
+                          );
+                        }}
+                      />
+                    ) : (
+                      <div className="empty-hint">
+                        <h3>选择或新建一篇文档</h3>
+                        <p>文档将保存在当前书籍下，正文使用编辑器 JSON 格式存储。</p>
+                      </div>
+                    )
                   ) : (
                     <div className="empty-hint">
                       <h3>选择或新建一篇文档</h3>

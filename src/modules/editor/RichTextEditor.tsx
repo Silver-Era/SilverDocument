@@ -1,0 +1,217 @@
+import { useEffect, useRef } from "react";
+import type { JSONContent } from "@tiptap/core";
+import { EditorContent, useEditor, type Editor } from "@tiptap/react";
+import type { ProseMirrorDoc } from "../../shared/ipc/types";
+import { EDITOR_EXTENSIONS } from "./extensions";
+import "./RichTextEditor.css";
+
+interface RichTextEditorProps {
+  initial_content: ProseMirrorDoc;
+  on_change: (content: ProseMirrorDoc) => void;
+}
+
+interface ToolbarButtonProps {
+  editor: Editor;
+  label: string;
+  title: string;
+  active?: boolean;
+  on_click: () => void;
+}
+
+// 工具栏按钮
+function ToolbarButton({ label, title, active, on_click }: ToolbarButtonProps) {
+  return (
+    <button
+      type="button"
+      title={title}
+      className={active ? "toolbar-button toolbar-button-active" : "toolbar-button"}
+      // 防止点击工具栏时编辑器失去选区
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={on_click}
+    >
+      {label}
+    </button>
+  );
+}
+
+// 富文本编辑器（TipTap / ProseMirror JSON）
+export default function RichTextEditor({ initial_content, on_change }: RichTextEditorProps) {
+  // 使用 ref 持有最新回调，避免编辑器重复创建
+  const on_change_ref = useRef(on_change);
+  on_change_ref.current = on_change;
+
+  const editor = useEditor(
+    {
+      extensions: EDITOR_EXTENSIONS,
+      content: initial_content as unknown as JSONContent,
+      shouldRerenderOnTransaction: true,
+      editorProps: {
+        attributes: {
+          class: "rich-editor-content",
+          spellcheck: "false",
+        },
+      },
+      onUpdate({ editor: current_editor }) {
+        // 将最新文档 JSON 传给上层做脏标记与自动保存
+        on_change_ref.current(current_editor.getJSON() as unknown as ProseMirrorDoc);
+      },
+    },
+    [],
+  );
+
+  useEffect(() => {
+    return () => {
+      editor?.destroy();
+    };
+  }, [editor]);
+
+  if (!editor)
+    return <div className="editor-loading">编辑器准备中…</div>;
+
+  // 插入或编辑链接
+  function handle_link() {
+    if (!editor)
+      return;
+    const previous = editor.getAttributes("link").href as string | undefined;
+    const url = window.prompt("输入链接地址（留空可移除链接）", previous ?? "https://");
+    if (url === null)
+      return;
+    if (url.trim() === "" || url.trim() === "https://") {
+      editor.chain().focus().extendMarkRange("link").unsetLink().run();
+      return;
+    }
+    editor.chain().focus().extendMarkRange("link").setLink({ href: url.trim() }).run();
+  }
+
+  return (
+    <div className="rich-editor">
+      <div className="editor-toolbar" role="toolbar" aria-label="编辑工具栏">
+        <div className="toolbar-group">
+          <ToolbarButton
+            editor={editor}
+            label="撤销"
+            title="撤销 (Ctrl+Z)"
+            on_click={() => editor.chain().focus().undo().run()}
+          />
+          <ToolbarButton
+            editor={editor}
+            label="重做"
+            title="重做 (Ctrl+Shift+Z)"
+            on_click={() => editor.chain().focus().redo().run()}
+          />
+        </div>
+        <div className="toolbar-group">
+          <ToolbarButton
+            editor={editor}
+            label="正文"
+            title="正文段落"
+            active={editor.isActive("paragraph")}
+            on_click={() => editor.chain().focus().setParagraph().run()}
+          />
+          <ToolbarButton
+            editor={editor}
+            label="H1"
+            title="一级标题 (Ctrl+Alt+1)"
+            active={editor.isActive("heading", { level: 1 })}
+            on_click={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}
+          />
+          <ToolbarButton
+            editor={editor}
+            label="H2"
+            title="二级标题 (Ctrl+Alt+2)"
+            active={editor.isActive("heading", { level: 2 })}
+            on_click={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
+          />
+          <ToolbarButton
+            editor={editor}
+            label="H3"
+            title="三级标题 (Ctrl+Alt+3)"
+            active={editor.isActive("heading", { level: 3 })}
+            on_click={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
+          />
+        </div>
+        <div className="toolbar-group">
+          <ToolbarButton
+            editor={editor}
+            label="加粗"
+            title="加粗 (Ctrl+B)"
+            active={editor.isActive("bold")}
+            on_click={() => editor.chain().focus().toggleBold().run()}
+          />
+          <ToolbarButton
+            editor={editor}
+            label="斜体"
+            title="斜体 (Ctrl+I)"
+            active={editor.isActive("italic")}
+            on_click={() => editor.chain().focus().toggleItalic().run()}
+          />
+          <ToolbarButton
+            editor={editor}
+            label="下划线"
+            title="下划线 (Ctrl+U)"
+            active={editor.isActive("underline")}
+            on_click={() => editor.chain().focus().toggleUnderline().run()}
+          />
+          <ToolbarButton
+            editor={editor}
+            label="删除线"
+            title="删除线 (Ctrl+Shift+S)"
+            active={editor.isActive("strike")}
+            on_click={() => editor.chain().focus().toggleStrike().run()}
+          />
+          <ToolbarButton
+            editor={editor}
+            label="行内代码"
+            title="行内代码 (Ctrl+E)"
+            active={editor.isActive("code")}
+            on_click={() => editor.chain().focus().toggleCode().run()}
+          />
+          <ToolbarButton
+            editor={editor}
+            label="链接"
+            title="插入或编辑链接"
+            active={editor.isActive("link")}
+            on_click={handle_link}
+          />
+        </div>
+        <div className="toolbar-group">
+          <ToolbarButton
+            editor={editor}
+            label="无序列表"
+            title="无序列表 (Ctrl+Shift+8)"
+            active={editor.isActive("bulletList")}
+            on_click={() => editor.chain().focus().toggleBulletList().run()}
+          />
+          <ToolbarButton
+            editor={editor}
+            label="有序列表"
+            title="有序列表 (Ctrl+Shift+7)"
+            active={editor.isActive("orderedList")}
+            on_click={() => editor.chain().focus().toggleOrderedList().run()}
+          />
+          <ToolbarButton
+            editor={editor}
+            label="引用"
+            title="引用 (Ctrl+Shift+B)"
+            active={editor.isActive("blockquote")}
+            on_click={() => editor.chain().focus().toggleBlockquote().run()}
+          />
+          <ToolbarButton
+            editor={editor}
+            label="代码块"
+            title="代码块 (Ctrl+Alt+C)"
+            active={editor.isActive("codeBlock")}
+            on_click={() => editor.chain().focus().toggleCodeBlock().run()}
+          />
+          <ToolbarButton
+            editor={editor}
+            label="分隔线"
+            title="插入分隔线"
+            on_click={() => editor.chain().focus().setHorizontalRule().run()}
+          />
+        </div>
+      </div>
+      <EditorContent editor={editor} className="editor-content-host" />
+    </div>
+  );
+}
