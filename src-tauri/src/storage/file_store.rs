@@ -252,6 +252,46 @@ impl FileStore {
         ensure_supported_version(meta.schema_version, "附件")?;
         Ok(meta)
     }
+
+    // 列出全部附件元数据
+    pub fn list_asset_meta(&self) -> Result<Vec<AssetMeta>, AppError> {
+        let assets_dir = self.paths.assets_dir();
+        let mut assets = Vec::new();
+        // 附件目录不存在视为空列表
+        let buckets = match fs::read_dir(&assets_dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(assets),
+            Err(err) => return Err(AppError::io(&assets_dir, err)),
+        };
+        for bucket in buckets {
+            let bucket = bucket.map_err(|err| AppError::io(&assets_dir, err))?;
+            // 仅处理哈希前缀目录
+            if !bucket
+                .file_type()
+                .map_err(|err| AppError::io(bucket.path(), err))?
+                .is_dir()
+            {
+                continue;
+            }
+            let bucket_dir = bucket.path();
+            let entries = fs::read_dir(&bucket_dir).map_err(|err| AppError::io(&bucket_dir, err))?;
+            for entry in entries {
+                let entry = entry.map_err(|err| AppError::io(&bucket_dir, err))?;
+                let path = entry.path();
+                // 仅处理附件元数据 .json 文件
+                if !path.is_file()
+                    || path.extension().and_then(|ext| ext.to_str()) != Some("json")
+                {
+                    continue;
+                }
+                let meta: AssetMeta = read_json(&path)?;
+                ensure_supported_version(meta.schema_version, "附件")?;
+                assets.push(meta);
+            }
+        }
+        assets.sort_by(|a, b| a.hash.cmp(&b.hash));
+        Ok(assets)
+    }
 }
 
 // 删除文件并将缺失转换为未找到错误

@@ -28,6 +28,8 @@ pub enum AppError {
     UnsupportedVersion(String),
     #[error("非法实体标识：{0}")]
     InvalidId(String),
+    #[error("数据库操作失败：{0}")]
+    Database(String),
 }
 
 impl AppError {
@@ -47,6 +49,11 @@ impl AppError {
         }
     }
 
+    // 构造数据库错误
+    pub fn database(message: impl Into<String>) -> Self {
+        Self::Database(message.into())
+    }
+
     // 获取错误码
     pub fn code(&self) -> &'static str {
         match self {
@@ -57,6 +64,7 @@ impl AppError {
             Self::Conflict(_) => "conflict",
             Self::UnsupportedVersion(_) => "unsupported_version",
             Self::InvalidId(_) => "invalid_id",
+            Self::Database(_) => "database",
         }
     }
 
