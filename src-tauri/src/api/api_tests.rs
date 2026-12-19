@@ -187,6 +187,97 @@ fn dispatch_full_document_lifecycle_via_rest() {
 }
 
 #[test]
+fn dispatch_shelves_and_book_shelving_flow() {
+    let (dir, state) = temp_state();
+    let root = dir.path().join("library");
+    let root_text = root.to_string_lossy().into_owned();
+    assert_ok(dispatch(
+        &state,
+        "POST",
+        "/api/v1/library/create",
+        "",
+        json!({ "root": root_text, "name": "书架协议库" })
+            .to_string()
+            .as_bytes(),
+    ));
+
+    // 新库自带默认书架
+    let initial = assert_ok(dispatch(&state, "GET", "/api/v1/shelves", "", b""));
+    assert_eq!(initial.as_array().expect("应返回数组").len(), 1);
+    assert_eq!(initial[0]["name"], "默认书架");
+
+    // 创建书架并重命名
+    let shelf = assert_ok(dispatch(
+        &state,
+        "POST",
+        "/api/v1/shelves",
+        "",
+        r#"{"name":"技术书"}"#.as_bytes(),
+    ));
+    let shelf_id = shelf["id"].as_str().expect("缺少书架 ID").to_string();
+    let renamed = assert_ok(dispatch(
+        &state,
+        "PATCH",
+        &format!("/api/v1/shelves/{shelf_id}"),
+        "",
+        r#"{"name":"技术书架"}"#.as_bytes(),
+    ));
+    assert_eq!(renamed["name"], "技术书架");
+
+    // 新书默认未上架
+    let book = assert_ok(dispatch(
+        &state,
+        "POST",
+        "/api/v1/books",
+        "",
+        r#"{"name":"未上架书"}"#.as_bytes(),
+    ));
+    let book_id = book["id"].as_str().expect("缺少书籍 ID").to_string();
+    assert_eq!(book["shelf_id"], Value::Null);
+
+    // 上架到指定书架
+    let shelved = assert_ok(dispatch(
+        &state,
+        "POST",
+        "/api/v1/books/shelve",
+        "",
+        json!({ "id": book_id, "shelf_id": shelf_id }).to_string().as_bytes(),
+    ));
+    assert_eq!(shelved["shelf_id"], json!(shelf_id));
+
+    // 书架排序
+    let reordered = assert_ok(dispatch(
+        &state,
+        "POST",
+        "/api/v1/shelves/move",
+        "",
+        json!({ "id": shelf_id, "index": 0 }).to_string().as_bytes(),
+    ));
+    assert_eq!(reordered[0]["id"], json!(shelf_id));
+
+    // 下架回到未上架组
+    let unshelved = assert_ok(dispatch(
+        &state,
+        "POST",
+        "/api/v1/books/shelve",
+        "",
+        json!({ "id": book_id }).to_string().as_bytes(),
+    ));
+    assert_eq!(unshelved["shelf_id"], Value::Null);
+
+    // 删除书架
+    assert_ok(dispatch(
+        &state,
+        "DELETE",
+        &format!("/api/v1/shelves/{shelf_id}"),
+        "",
+        b"",
+    ));
+    let remaining = assert_ok(dispatch(&state, "GET", "/api/v1/shelves", "", b""));
+    assert_eq!(remaining.as_array().expect("应返回数组").len(), 1);
+}
+
+#[test]
 fn dispatch_errors_map_status_and_codes() {
     let (_dir, state) = temp_state();
 

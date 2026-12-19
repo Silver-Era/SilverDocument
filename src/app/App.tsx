@@ -21,7 +21,7 @@ type JumpTarget =
 
 // 导航项配置
 const NAV_ITEMS: { id: NavSection; label: string; hint: string }[] = [
-  { id: "bookshelf", label: "书架", hint: "书籍与文档入口" },
+  { id: "bookshelf", label: "书架", hint: "多书架与书籍文档入口" },
   { id: "notes", label: "小记", hint: "独立于书架的随手记录" },
   { id: "search", label: "搜索", hint: "全文检索文档与小记" },
   { id: "settings", label: "设置", hint: "文档库信息与偏好" },
@@ -45,7 +45,7 @@ const EDITOR_SHORTCUTS: { keys: string; action: string }[] = [
 
 // 分区标题
 const SECTION_TITLES: Record<NavSection, { title: string; subtitle: string }> = {
-  bookshelf: { title: "书架", subtitle: "总入口 · 书籍支持无限嵌套" },
+  bookshelf: { title: "书架", subtitle: "总入口 · 多书架与独立书库" },
   notes: { title: "小记", subtitle: "独立于书架的随手记录" },
   search: { title: "搜索", subtitle: "检索书籍、文档与小记" },
   settings: { title: "设置", subtitle: "本地文档库与应用偏好" },

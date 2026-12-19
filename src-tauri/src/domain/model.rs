@@ -17,6 +17,9 @@ pub struct Library {
     pub created_at: String,
     pub updated_at: String,
     pub app_version: String,
+    // 书架模型是否已完成初始化迁移
+    #[serde(default)]
+    pub shelves_ready: bool,
 }
 
 impl Library {
@@ -30,16 +33,46 @@ impl Library {
             created_at: now.clone(),
             updated_at: now,
             app_version: env!("CARGO_PKG_VERSION").to_string(),
+            shelves_ready: false,
         })
     }
 }
 
-// 书籍元数据（书架内平级存放，按 sort_order 排序）
+// 书架元数据（书架为显式集合，书籍可归属某个书架或不属于任何书架）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Bookshelf {
+    pub schema_version: u32,
+    pub id: String,
+    pub name: String,
+    pub sort_order: i64,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl Bookshelf {
+    // 创建新的书架元数据
+    pub fn new(name: &str, sort_order: i64) -> Result<Self, AppError> {
+        let now = now_iso8601();
+        Ok(Self {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            id: new_id(),
+            name: normalize_required_name(name, "书架名称")?,
+            sort_order,
+            created_at: now.clone(),
+            updated_at: now,
+        })
+    }
+}
+
+// 书籍元数据（shelf_id 为空表示未上架，sort_order 在所属分组内排序）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Book {
     pub schema_version: u32,
     pub id: String,
     pub name: String,
+    // 所属书架 ID，空表示未上架（独立书库）
+    #[serde(default)]
+    pub shelf_id: Option<String>,
     pub sort_order: i64,
     pub description: String,
     pub created_at: String,
@@ -49,13 +82,27 @@ pub struct Book {
 }
 
 impl Book {
-    // 创建新的书籍元数据
+    // 创建未上架的新书籍元数据
     pub fn new(name: &str, sort_order: i64) -> Result<Self, AppError> {
+        Self::new_in_shelf(name, None, sort_order)
+    }
+
+    // 创建指定书架归属的新书籍元数据
+    pub fn new_in_shelf(
+        name: &str,
+        shelf_id: Option<String>,
+        sort_order: i64,
+    ) -> Result<Self, AppError> {
+        // 校验所属书架 ID 格式
+        if let Some(shelf_id) = &shelf_id {
+            validate_id(shelf_id)?;
+        }
         let now = now_iso8601();
         Ok(Self {
             schema_version: CURRENT_SCHEMA_VERSION,
             id: new_id(),
             name: normalize_required_name(name, "书籍名称")?,
+            shelf_id,
             sort_order,
             description: String::new(),
             created_at: now.clone(),

@@ -288,6 +288,52 @@ fn is_current_for_rejects_mismatched_library_or_version() {
 }
 
 #[test]
+fn open_upgrades_legacy_index_without_shelf_columns() {
+    let dir = tempdir().expect("创建临时目录失败");
+    let db_path = dir.path().join("index.db");
+    {
+        let conn = rusqlite::Connection::open(&db_path).expect("创建旧索引失败");
+        conn.execute_batch(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO meta (key, value) VALUES ('index_schema_version', '3');
+             CREATE TABLE books (
+                 id TEXT PRIMARY KEY,
+                 name TEXT NOT NULL,
+                 sort_order INTEGER NOT NULL,
+                 description TEXT NOT NULL DEFAULT '',
+                 created_at TEXT NOT NULL,
+                 updated_at TEXT NOT NULL
+             );
+             CREATE TABLE documents (
+                 id TEXT PRIMARY KEY,
+                 book_id TEXT NOT NULL,
+                 directory_id TEXT,
+                 title TEXT NOT NULL,
+                 content_text TEXT NOT NULL DEFAULT '',
+                 sort_order INTEGER NOT NULL DEFAULT 0,
+                 created_at TEXT NOT NULL,
+                 updated_at TEXT NOT NULL
+             );
+             CREATE TABLE notes (
+                 id TEXT PRIMARY KEY,
+                 title TEXT NOT NULL,
+                 content_text TEXT NOT NULL DEFAULT '',
+                 created_at TEXT NOT NULL,
+                 updated_at TEXT NOT NULL
+             );",
+        )
+        .expect("写入旧索引结构失败");
+    }
+
+    let mut index = IndexStore::open(&db_path).expect("升级旧索引失败");
+    // 旧索引升级后等待从文件重建
+    assert!(!index.is_current_for("any").expect("检查索引状态失败"));
+    assert_eq!(index.shelf_count().expect("统计书架失败"), 0);
+    let book = Book::new("新书", 0).expect("构造书籍失败");
+    index.upsert_book(&book).expect("写入带书架字段的书籍失败");
+}
+
+#[test]
 fn remove_missing_entities_are_noop() {
     let mut index = IndexStore::open_in_memory().expect("打开内存索引失败");
     index.remove_book("missing").expect("删除不存在书籍应成功");

@@ -30,11 +30,22 @@ export interface RecentEntry {
   opened_at: string;
 }
 
-// 书籍元数据（书架内平级）
+// 书架元数据（书籍可归属某个书架或不上架）
+export interface Bookshelf {
+  schema_version: number;
+  id: string;
+  name: string;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+// 书籍元数据（shelf_id 为空表示未上架）
 export interface Book {
   schema_version: number;
   id: string;
   name: string;
+  shelf_id: string | null;
   sort_order: number;
   description: string;
   created_at: string;

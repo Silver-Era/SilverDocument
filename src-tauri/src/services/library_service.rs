@@ -1,4 +1,4 @@
-use crate::domain::model::Library;
+use crate::domain::model::{Bookshelf, Library};
 use crate::infra::error::AppError;
 use crate::infra::time::now_iso8601;
 use crate::storage::atomic::{read_json, write_json_atomic};
@@ -52,6 +52,8 @@ impl LibrarySession {
             library,
             _lock: lock,
         };
+        // 初始化书架模型（新库创建默认书架）
+        ensure_shelves_ready(&mut session)?;
         // 初始化索引元数据，使索引与新建文档库匹配
         session.index.rebuild_from_files(&session.store)?;
         Ok(session)
@@ -70,6 +72,8 @@ impl LibrarySession {
             library,
             _lock: lock,
         };
+        // 旧库首次以书架模型打开时迁移书籍
+        ensure_shelves_ready(&mut session)?;
         // 索引与当前文档库不匹配时从文件真源重建
         if !session.index.is_current_for(&session.library.id)? {
             session.index.rebuild_from_files(&session.store)?;
@@ -223,6 +227,38 @@ fn normalize_root(root: &str) -> Result<PathBuf, AppError> {
         return Err(AppError::Validation("文档库目录不能为空".to_string()));
     }
     Ok(PathBuf::from(trimmed))
+}
+
+// 默认书架名称
+const DEFAULT_SHELF_NAME: &str = "默认书架";
+
+// 确保书架模型就绪：尚无书架时创建默认书架并把原有书籍按顺序迁入
+fn ensure_shelves_ready(session: &mut LibrarySession) -> Result<(), AppError> {
+    // 已完成迁移时直接返回
+    if session.library.shelves_ready {
+        return Ok(());
+    }
+    let shelves = session.store.list_shelves()?;
+    if shelves.is_empty() {
+        let shelf = Bookshelf::new(DEFAULT_SHELF_NAME, 0)?;
+        session.store.save_shelf(&shelf)?;
+        session.index.upsert_shelf(&shelf)?;
+        // 旧书籍按原有排序迁入默认书架
+        let mut books = session.store.list_books()?;
+        books.sort_by(|a, b| a.sort_order.cmp(&b.sort_order).then(a.id.cmp(&b.id)));
+        let now = now_iso8601();
+        for (order, book) in books.iter_mut().enumerate() {
+            book.shelf_id = Some(shelf.id.clone());
+            book.sort_order = order as i64;
+            book.updated_at = now.clone();
+            session.store.save_book(book)?;
+            session.index.upsert_book(book)?;
+        }
+    }
+    session.library.shelves_ready = true;
+    session.library.updated_at = now_iso8601();
+    session.store.save_library(&session.library)?;
+    Ok(())
 }
 
 // 读取最近文档库列表

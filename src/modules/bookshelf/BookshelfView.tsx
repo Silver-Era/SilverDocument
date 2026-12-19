@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useState, type DragEvent } from "react";
-import { book_create, book_delete, book_list, book_move, book_update } from "../../shared/ipc/book";
+import { book_create, book_delete, book_list, book_move, book_shelve, book_update } from "../../shared/ipc/book";
+import {
+  shelf_create,
+  shelf_delete,
+  shelf_list,
+  shelf_update,
+} from "../../shared/ipc/shelf";
 import {
   directory_create,
   directory_delete,
@@ -16,7 +22,13 @@ import {
   document_save,
 } from "../../shared/ipc/document";
 import { parse_app_error } from "../../shared/ipc/error";
-import type { Book, DirectoryRecord, DocumentRecord, DocumentSummary } from "../../shared/ipc/types";
+import type {
+  Book,
+  Bookshelf,
+  DirectoryRecord,
+  DocumentRecord,
+  DocumentSummary,
+} from "../../shared/ipc/types";
 import { format_time } from "../../shared/utils/format";
 import DocumentEditor from "../editor/DocumentEditor";
 import {
@@ -168,8 +180,14 @@ function compute_node_position(
 
 // 书架视图：平级书籍拖拽排序 + 书籍内目录/文档树拖拽排序
 export default function BookshelfView({ focus, on_focus_consumed }: BookshelfViewProps) {
-  // 书籍列表（平级）
+  // 书籍列表（含已上架与未上架）
   const [books, set_books] = useState<Book[]>([]);
+  // 书架列表
+  const [shelves, set_shelves] = useState<Bookshelf[]>([]);
+  // 当前选中书架 ID
+  const [selected_shelf_id, set_selected_shelf_id] = useState<string | null>(null);
+  // 新建书架输入
+  const [new_shelf_name, set_new_shelf_name] = useState("");
   // 当前选中书籍 ID
   const [selected_book_id, set_selected_book_id] = useState<string | null>(null);
   // 切换书籍时待选中的节点
@@ -207,6 +225,30 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
   const tree = useMemo(() => build_book_tree(directories, documents), [directories, documents]);
   // 当前选中书籍
   const selected_book = books.find((book) => book.id === selected_book_id) ?? null;
+  // 当前选中书架
+  const selected_shelf = shelves.find((shelf) => shelf.id === selected_shelf_id) ?? null;
+  // 当前书架内已上架书籍
+  const shelved_books = useMemo(
+    () =>
+      books
+        .filter((book) => selected_shelf_id !== null && book.shelf_id === selected_shelf_id)
+        .sort(
+          (left, right) =>
+            left.sort_order - right.sort_order || left.id.localeCompare(right.id),
+        ),
+    [books, selected_shelf_id],
+  );
+  // 未上架书籍
+  const unshelved_books = useMemo(
+    () =>
+      books
+        .filter((book) => book.shelf_id === null)
+        .sort(
+          (left, right) =>
+            left.sort_order - right.sort_order || left.id.localeCompare(right.id),
+        ),
+    [books],
+  );
   // 当前选中目录
   const selected_directory =
     selected_node?.kind === "directory"
@@ -229,6 +271,24 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
     }
   }
 
+  // 加载书架列表
+  async function load_shelves() {
+    try {
+      const list = await shelf_list();
+      set_shelves(list);
+      // 保持当前选中书架，不存在时回落到第一项
+      set_selected_shelf_id((previous) =>
+        previous && list.some((shelf) => shelf.id === previous)
+          ? previous
+          : (list[0]?.id ?? null),
+      );
+      return list;
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+      return [];
+    }
+  }
+
   // 加载当前书籍的目录与文档
   async function refresh_book_content(book_id: string) {
     try {
@@ -242,6 +302,7 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
 
   useEffect(() => {
     void load_books();
+    void load_shelves();
   }, []);
 
   // 切换书籍时加载内容并应用待选节点
@@ -357,7 +418,8 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
     set_busy(true);
     set_error(null);
     try {
-      const created = await book_create(name);
+      // 新书默认不上架
+      const created = await book_create(name, null);
       set_new_book_name("");
       await load_books();
       set_pending_node(null);
@@ -402,6 +464,75 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
         set_documents([]);
         set_selected_node(null);
       }
+      await load_books();
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  // 新建书架并切换到新书架
+  async function handle_create_shelf() {
+    const name = new_shelf_name.trim();
+    if (!name)
+      return;
+    set_busy(true);
+    set_error(null);
+    try {
+      const created = await shelf_create(name);
+      set_new_shelf_name("");
+      await load_shelves();
+      set_selected_shelf_id(created.id);
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  // 重命名当前书架
+  async function handle_rename_shelf(shelf: Bookshelf) {
+    const name = window.prompt("输入新的书架名称", shelf.name);
+    if (name === null)
+      return;
+    if (!name.trim() || name.trim() === shelf.name)
+      return;
+    set_busy(true);
+    set_error(null);
+    try {
+      await shelf_update(shelf.id, name.trim());
+      await load_shelves();
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  // 删除当前书架（其中书籍回到未上架组）
+  async function handle_delete_shelf(shelf: Bookshelf) {
+    if (!window.confirm(`确定删除书架《${shelf.name}》？其中的书籍会移到未上架。`))
+      return;
+    set_busy(true);
+    set_error(null);
+    try {
+      await shelf_delete(shelf.id);
+      await load_shelves();
+      await load_books();
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  // 上架或下架书籍
+  async function handle_shelve_book(book_id: string, shelf_id: string | null) {
+    set_busy(true);
+    set_error(null);
+    try {
+      await book_shelve(book_id, shelf_id);
       await load_books();
     } catch (err) {
       set_error(parse_app_error(err).message);
@@ -521,6 +652,11 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
   function handle_book_drag_over(event: DragEvent<HTMLDivElement>, target_id: string) {
     if (!dragging_book_id || dragging_book_id === target_id)
       return;
+    const dragged = books.find((book) => book.id === dragging_book_id);
+    const target = books.find((book) => book.id === target_id);
+    // 仅允许在同一分组内拖拽排序
+    if (!dragged || !target || dragged.shelf_id !== target.shelf_id)
+      return;
     event.preventDefault();
     const rect = event.currentTarget.getBoundingClientRect();
     const position = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
@@ -535,9 +671,19 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
     set_book_drop(null);
     if (!dragged_id || dragged_id === target_id)
       return;
+    const dragged = books.find((book) => book.id === dragged_id);
+    const target = books.find((book) => book.id === target_id);
+    // 仅处理同一分组内的排序
+    if (!dragged || !target || dragged.shelf_id !== target.shelf_id)
+      return;
     const rect = event.currentTarget.getBoundingClientRect();
     const position = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
-    const remaining = books.filter((book) => book.id !== dragged_id);
+    const remaining = books
+      .filter((book) => book.shelf_id === dragged.shelf_id && book.id !== dragged_id)
+      .sort(
+        (left, right) =>
+          left.sort_order - right.sort_order || left.id.localeCompare(right.id),
+      );
     const target_index = remaining.findIndex((book) => book.id === target_id);
     if (target_index === -1)
       return;
@@ -634,6 +780,68 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
     }
   }
 
+  // 渲染书籍行（含组内拖拽排序与上架/下架按钮）
+  function render_book_row(book: Book, is_shelved: boolean) {
+    const is_drop_target = book_drop?.id === book.id;
+    const drop_class = is_drop_target && book_drop ? ` drop-${book_drop.position}` : "";
+    return (
+      <div
+        key={book.id}
+        className={`book-row${book.id === selected_book_id ? " book-row-active" : ""}${drop_class}`}
+        draggable
+        onDragStart={(event) => handle_book_drag_start(event, book.id)}
+        onDragOver={(event) => handle_book_drag_over(event, book.id)}
+        onDrop={(event) => void handle_book_drop(event, book.id)}
+        onDragEnd={() => {
+          set_dragging_book_id(null);
+          set_book_drop(null);
+        }}
+        onClick={() => handle_select_book(book.id)}
+      >
+        <span className="drag-handle" title="拖拽调整同组书籍顺序">⋮⋮</span>
+        <span className="book-name">{book.name}</span>
+        {is_shelved ? (
+          <button
+            type="button"
+            className="icon-button"
+            title="下架到未上架组"
+            disabled={busy}
+            onClick={(event) => {
+              event.stopPropagation();
+              void handle_shelve_book(book.id, null);
+            }}
+          >
+            下架
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="icon-button"
+            title={selected_shelf_id ? "上架到当前书架" : "请先新建或选择书架"}
+            disabled={busy || !selected_shelf_id}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (selected_shelf_id)
+                void handle_shelve_book(book.id, selected_shelf_id);
+            }}
+          >
+            上架
+          </button>
+        )}
+        <button
+          type="button"
+          className="icon-button"
+          onClick={(event) => {
+            event.stopPropagation();
+            void handle_delete_book(book.id);
+          }}
+        >
+          删除
+        </button>
+      </div>
+    );
+  }
+
   return (
     <section className="bookshelf-view">
       {error && <p className="view-error">{error}</p>}
@@ -641,8 +849,65 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
         <aside className="book-tree-panel">
           <div className="panel-heading">
             <h2>书架</h2>
-            <span className="muted-text">{books.length} 本书籍</span>
+            <span className="muted-text">{shelves.length} 个书架 · {books.length} 本书</span>
           </div>
+          <div className="shelf-tabs">
+            {shelves.length === 0 ? (
+              <span className="muted-text">还没有书架，先新建一个书架</span>
+            ) : (
+              shelves.map((shelf) => (
+                <button
+                  key={shelf.id}
+                  type="button"
+                  className={`shelf-tab${shelf.id === selected_shelf_id ? " shelf-tab-active" : ""}`}
+                  onClick={() => set_selected_shelf_id(shelf.id)}
+                >
+                  {shelf.name}
+                </button>
+              ))
+            )}
+          </div>
+          <div className="create-row">
+            <input
+              type="text"
+              value={new_shelf_name}
+              onChange={(event) => set_new_shelf_name(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter")
+                  void handle_create_shelf();
+              }}
+              placeholder="新建书架名称"
+              disabled={busy}
+            />
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => void handle_create_shelf()}
+              disabled={busy || !new_shelf_name.trim()}
+            >
+              新建书架
+            </button>
+          </div>
+          {selected_shelf && (
+            <div className="shelf-actions">
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => void handle_rename_shelf(selected_shelf)}
+                disabled={busy}
+              >
+                重命名书架
+              </button>
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => void handle_delete_shelf(selected_shelf)}
+                disabled={busy}
+              >
+                删除书架
+              </button>
+            </div>
+          )}
           <div className="create-row">
             <input
               type="text"
@@ -652,7 +917,7 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
                 if (event.key === "Enter")
                   void handle_create_book();
               }}
-              placeholder="新建书籍名称"
+              placeholder="新建书籍名称（默认不上架）"
               disabled={busy}
             />
             <button
@@ -665,42 +930,30 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
             </button>
           </div>
           <div className="book-tree">
-            {books.length === 0 ? (
-              <p className="muted-text">书架还没有书籍，先创建一本书籍吧。</p>
-            ) : (
-              books.map((book) => {
-                const is_drop_target = book_drop?.id === book.id;
-                const drop_class = is_drop_target && book_drop ? ` drop-${book_drop.position}` : "";
-                return (
-                  <div
-                    key={book.id}
-                    className={`book-row${book.id === selected_book_id ? " book-row-active" : ""}${drop_class}`}
-                    draggable
-                    onDragStart={(event) => handle_book_drag_start(event, book.id)}
-                    onDragOver={(event) => handle_book_drag_over(event, book.id)}
-                    onDrop={(event) => void handle_book_drop(event, book.id)}
-                    onDragEnd={() => {
-                      set_dragging_book_id(null);
-                      set_book_drop(null);
-                    }}
-                    onClick={() => handle_select_book(book.id)}
-                  >
-                    <span className="drag-handle" title="拖拽调整书籍顺序">⋮⋮</span>
-                    <span className="book-name">{book.name}</span>
-                    <button
-                      type="button"
-                      className="icon-button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void handle_delete_book(book.id);
-                      }}
-                    >
-                      删除
-                    </button>
-                  </div>
-                );
-              })
-            )}
+            <div className="book-group">
+              <div className="book-group-heading">
+                <span>已上架{selected_shelf ? ` · ${selected_shelf.name}` : ""}</span>
+                <span className="muted-text">{shelved_books.length}</span>
+              </div>
+              {!selected_shelf ? (
+                <p className="muted-text">先新建或选择一个书架</p>
+              ) : shelved_books.length === 0 ? (
+                <p className="muted-text">当前书架还没有书籍，可从下方未上架组上架</p>
+              ) : (
+                shelved_books.map((book) => render_book_row(book, true))
+              )}
+            </div>
+            <div className="book-group">
+              <div className="book-group-heading">
+                <span>未上架</span>
+                <span className="muted-text">{unshelved_books.length}</span>
+              </div>
+              {unshelved_books.length === 0 ? (
+                <p className="muted-text">所有书籍都已上架</p>
+              ) : (
+                unshelved_books.map((book) => render_book_row(book, false))
+              )}
+            </div>
           </div>
         </aside>
 

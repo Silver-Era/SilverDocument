@@ -9,6 +9,7 @@ pub const LIBRARY_FILE_NAME: &str = "library.json";
 pub const INDEX_FILE_NAME: &str = "index.db";
 pub const LOCK_FILE_NAME: &str = ".lock";
 pub const BOOKS_DIR_NAME: &str = "books";
+pub const SHELVES_DIR_NAME: &str = "shelves";
 pub const NOTES_DIR_NAME: &str = "notes";
 pub const ASSETS_DIR_NAME: &str = "assets";
 pub const DOCUMENTS_DIR_NAME: &str = "documents";
@@ -45,6 +46,17 @@ impl LibraryPaths {
     // 获取实例锁文件路径
     pub fn lock_file(&self) -> PathBuf {
         self.root.join(LOCK_FILE_NAME)
+    }
+
+    // 获取书架元数据根目录
+    pub fn shelves_dir(&self) -> PathBuf {
+        self.root.join(SHELVES_DIR_NAME)
+    }
+
+    // 获取单个书架元数据文件
+    pub fn shelf_file(&self, shelf_id: &str) -> Result<PathBuf, AppError> {
+        validate_id(shelf_id)?;
+        Ok(self.shelves_dir().join(format!("{shelf_id}.json")))
     }
 
     // 获取书籍根目录
@@ -139,6 +151,7 @@ impl LibraryPaths {
         for dir in [
             self.root().to_path_buf(),
             self.books_dir(),
+            self.shelves_dir(),
             self.notes_dir(),
             self.assets_dir(),
         ] {

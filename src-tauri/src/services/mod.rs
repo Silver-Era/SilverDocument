@@ -6,6 +6,7 @@ pub mod library_service;
 pub mod note_service;
 pub mod ordering;
 pub mod search_service;
+pub mod shelf_service;
 
 #[cfg(test)]
 mod service_tests;

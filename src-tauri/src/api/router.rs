@@ -2,7 +2,7 @@ use crate::infra::error::AppError;
 use crate::services::library_service::AppState;
 use crate::services::{
     asset_service, book_service, directory_service, document_service, library_service,
-    note_service, search_service,
+    note_service, search_service, shelf_service,
 };
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -216,16 +216,53 @@ pub fn dispatch(
             service_result(library_service::recent_libraries(state))
         }
 
+        // 书架
+        ("GET", ["shelves"]) => {
+            service_result(state.with_session(shelf_service::list_shelves))
+        }
+        ("POST", ["shelves"]) => match body_object(body) {
+            Ok(map) => match required_str(&map, "name") {
+                Ok(name) => service_result(
+                    state.with_session(|session| shelf_service::create_shelf(session, &name)),
+                ),
+                Err(err) => err,
+            },
+            Err(err) => err,
+        },
+        ("POST", ["shelves", "move"]) => match body_object(body) {
+            Ok(map) => match (required_str(&map, "id"), required_index(&map, "index")) {
+                (Ok(id), Ok(index)) => service_result(
+                    state.with_session(|session| shelf_service::move_shelf(session, &id, index)),
+                ),
+                (Err(err), _) | (_, Err(err)) => err,
+            },
+            Err(err) => err,
+        },
+        ("PATCH" | "PUT", ["shelves", id]) => match body_object(body) {
+            Ok(map) => match optional_str(&map, "name") {
+                Ok(name) => service_result(
+                    state.with_session(|session| shelf_service::update_shelf(session, id, name)),
+                ),
+                Err(err) => err,
+            },
+            Err(err) => err,
+        },
+        ("DELETE", ["shelves", id]) => service_result(
+            state
+                .with_session(|session| shelf_service::delete_shelf(session, id))
+                .map(|_| Value::Null),
+        ),
+
         // 书籍
         ("GET", ["books"]) => {
             service_result(state.with_session(book_service::list_books))
         }
         ("POST", ["books"]) => match body_object(body) {
-            Ok(map) => match required_str(&map, "name") {
-                Ok(name) => service_result(
-                    state.with_session(|session| book_service::create_book(session, &name)),
-                ),
-                Err(err) => err,
+            Ok(map) => match (required_str(&map, "name"), optional_str(&map, "shelf_id")) {
+                (Ok(name), Ok(shelf_id)) => service_result(state.with_session(|session| {
+                    book_service::create_book_in_shelf(session, &name, shelf_id)
+                })),
+                (Err(err), _) | (_, Err(err)) => err,
             },
             Err(err) => err,
         },
@@ -234,6 +271,15 @@ pub fn dispatch(
                 (Ok(id), Ok(index)) => service_result(
                     state.with_session(|session| book_service::move_book(session, &id, index)),
                 ),
+                (Err(err), _) | (_, Err(err)) => err,
+            },
+            Err(err) => err,
+        },
+        ("POST", ["books", "shelve"]) => match body_object(body) {
+            Ok(map) => match (required_str(&map, "id"), optional_str(&map, "shelf_id")) {
+                (Ok(id), Ok(shelf_id)) => service_result(state.with_session(|session| {
+                    book_service::shelve_book(session, &id, shelf_id)
+                })),
                 (Err(err), _) | (_, Err(err)) => err,
             },
             Err(err) => err,

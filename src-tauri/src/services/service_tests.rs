@@ -1,9 +1,11 @@
-use crate::domain::model::Note;
+use crate::domain::model::{Book, Note};
 use crate::infra::error::AppError;
 use crate::services::library_service::{self, AppState, LibraryInfo, LibrarySession};
 use crate::services::{
     asset_service, book_service, directory_service, document_service, note_service, search_service,
+    shelf_service,
 };
+use crate::storage::file_store::FileStore;
 use serde_json::json;
 use std::fs;
 use std::path::Path;
@@ -725,6 +727,179 @@ fn operations_without_open_library_return_conflict() {
     assert_error_code(state.with_session(book_service::list_books), "conflict");
     assert_error_code(state.with_session(note_service::list_notes), "conflict");
     library_service::close_library(&state).expect("关闭空会话应成功");
+}
+
+#[test]
+fn shelf_crud_reorder_and_index_sync() {
+    let (dir, state) = temp_state();
+    create_library_in(dir.path(), &state);
+    let (second, third) = state
+        .with_session(|session| {
+            let shelves = shelf_service::list_shelves(session)?;
+            assert_eq!(shelves.len(), 1);
+            assert_eq!(shelves[0].name, "默认书架");
+            let second = shelf_service::create_shelf(session, "第二书架")?;
+            let third = shelf_service::create_shelf(session, "第三书架")?;
+            Ok((second, third))
+        })
+        .expect("创建书架失败");
+
+    let renamed = state
+        .with_session(|session| {
+            shelf_service::update_shelf(session, &second.id, Some("  改名书架  ".to_string()))
+        })
+        .expect("重命名书架失败");
+    assert_eq!(renamed.name, "改名书架");
+
+    let reordered = state
+        .with_session(|session| shelf_service::move_shelf(session, &third.id, 0))
+        .expect("调整书架顺序失败");
+    assert_eq!(reordered[0].id, third.id);
+    assert_eq!(reordered.iter().map(|item| item.sort_order).collect::<Vec<_>>(), vec![0, 1, 2]);
+
+    state
+        .with_session(|session| shelf_service::delete_shelf(session, &third.id))
+        .expect("删除书架失败");
+    let (shelves, shelf_count) = state
+        .with_session(|session| {
+            Ok((
+                shelf_service::list_shelves(session)?,
+                session.index.shelf_count()?,
+            ))
+        })
+        .expect("读取书架失败");
+    assert_eq!(shelves.len(), 2);
+    assert_eq!(shelf_count, 2);
+}
+
+#[test]
+fn books_shelve_unshelve_and_reorder_within_groups() {
+    let (dir, state) = temp_state();
+    create_library_in(dir.path(), &state);
+    let (shelf_id, first, second, third) = state
+        .with_session(|session| {
+            let shelf = shelf_service::create_shelf(session, "书架甲")?;
+            let first = book_service::create_book(session, "未上架甲")?;
+            let second = book_service::create_book(session, "未上架乙")?;
+            let third = book_service::create_book_in_shelf(session, "已上架丙", Some(shelf.id.clone()))?;
+            Ok((shelf.id, first, second, third))
+        })
+        .expect("准备书籍失败");
+    assert_eq!(first.shelf_id, None);
+    assert_eq!(third.shelf_id.as_deref(), Some(shelf_id.as_str()));
+
+    // 上架第一本，追加到书架末尾
+    let shelved = state
+        .with_session(|session| {
+            book_service::shelve_book(session, &first.id, Some(shelf_id.clone()))
+        })
+        .expect("上架失败");
+    assert_eq!(shelved.shelf_id.as_deref(), Some(shelf_id.as_str()));
+    let shelf_books = state
+        .with_session(book_service::list_books)
+        .expect("列出书籍失败")
+        .into_iter()
+        .filter(|book| book.shelf_id.as_deref() == Some(shelf_id.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(shelf_books.iter().map(|book| book.id.as_str()).collect::<Vec<_>>(), vec![third.id.as_str(), first.id.as_str()]);
+    let unshelved = state
+        .with_session(book_service::list_books)
+        .expect("列出书籍失败")
+        .into_iter()
+        .filter(|book| book.shelf_id.is_none())
+        .collect::<Vec<_>>();
+    assert_eq!(unshelved.len(), 1);
+    assert_eq!(unshelved[0].id, second.id);
+    assert_eq!(unshelved[0].sort_order, 0);
+
+    // 书架内重排：把第一本移到最前
+    state
+        .with_session(|session| book_service::move_book(session, &first.id, 0))
+        .expect("书架内重排失败");
+    let shelf_books = state
+        .with_session(book_service::list_books)
+        .expect("列出书籍失败")
+        .into_iter()
+        .filter(|book| book.shelf_id.as_deref() == Some(shelf_id.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(shelf_books[0].id, first.id);
+    assert_eq!(shelf_books[1].id, third.id);
+
+    // 下架第三本，追加到未上架组末尾
+    state
+        .with_session(|session| book_service::shelve_book(session, &third.id, None))
+        .expect("下架失败");
+    let unshelved = state
+        .with_session(book_service::list_books)
+        .expect("列出书籍失败")
+        .into_iter()
+        .filter(|book| book.shelf_id.is_none())
+        .collect::<Vec<_>>();
+    assert_eq!(unshelved.iter().map(|book| book.id.as_str()).collect::<Vec<_>>(), vec![second.id.as_str(), third.id.as_str()]);
+    assert_eq!(unshelved.iter().map(|book| book.sort_order).collect::<Vec<_>>(), vec![0, 1]);
+}
+
+#[test]
+fn delete_shelf_moves_books_to_unshelved_end() {
+    let (dir, state) = temp_state();
+    create_library_in(dir.path(), &state);
+    let (shelf_a, shelf_b) = state
+        .with_session(|session| {
+            let shelf_a = shelf_service::create_shelf(session, "书架甲")?;
+            let shelf_b = shelf_service::create_shelf(session, "书架乙")?;
+            book_service::create_book(session, "未上架书")?;
+            book_service::create_book_in_shelf(session, "甲书一", Some(shelf_a.id.clone()))?;
+            book_service::create_book_in_shelf(session, "甲书二", Some(shelf_a.id.clone()))?;
+            book_service::create_book_in_shelf(session, "乙书", Some(shelf_b.id.clone()))?;
+            Ok((shelf_a, shelf_b))
+        })
+        .expect("准备数据失败");
+
+    state
+        .with_session(|session| shelf_service::delete_shelf(session, &shelf_a.id))
+        .expect("删除书架失败");
+    let books = state
+        .with_session(book_service::list_books)
+        .expect("列出书籍失败");
+    let unshelved = books
+        .iter()
+        .filter(|book| book.shelf_id.is_none())
+        .map(|book| book.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(unshelved, vec!["未上架书", "甲书一", "甲书二"]);
+    let remaining = books
+        .iter()
+        .filter(|book| book.shelf_id.as_deref() == Some(shelf_b.id.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].name, "乙书");
+    assert_eq!(remaining[0].sort_order, 0);
+}
+
+#[test]
+fn legacy_library_migrates_books_into_default_shelf() {
+    let dir = tempdir().expect("创建临时目录失败");
+    let root = dir.path().join("legacy");
+    let store = FileStore::new(&root);
+    store.create_library("旧文档库").expect("创建旧库失败");
+    let first = Book::new("旧书一", 0).expect("构造书籍失败");
+    let second = Book::new("旧书二", 1).expect("构造书籍失败");
+    store.save_book(&first).expect("保存旧书失败");
+    store.save_book(&second).expect("保存旧书失败");
+    drop(store);
+
+    let mut session = LibrarySession::open(&root).expect("打开旧库失败");
+    let shelves = shelf_service::list_shelves(&mut session).expect("列出书架失败");
+    assert_eq!(shelves.len(), 1);
+    assert_eq!(shelves[0].name, "默认书架");
+    let books = book_service::list_books(&mut session).expect("列出书籍失败");
+    assert_eq!(books.len(), 2);
+    assert_eq!(books[0].id, first.id);
+    assert_eq!(books[1].id, second.id);
+    assert!(books.iter().all(|book| book.shelf_id.as_deref() == Some(shelves[0].id.as_str())));
+    assert_eq!(books.iter().map(|book| book.sort_order).collect::<Vec<_>>(), vec![0, 1]);
+    assert!(session.library.shelves_ready);
+    assert_eq!(session.index.shelf_count().expect("统计书架失败"), 1);
 }
 
 #[test]

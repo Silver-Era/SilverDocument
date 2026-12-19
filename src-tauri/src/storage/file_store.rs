@@ -1,4 +1,4 @@
-use crate::domain::model::{AssetMeta, Book, Directory, Document, Library, Note};
+use crate::domain::model::{AssetMeta, Book, Bookshelf, Directory, Document, Library, Note};
 use crate::domain::validation::{ensure_supported_version, validate_document_content};
 use crate::infra::error::AppError;
 use crate::infra::id::validate_id;
@@ -62,10 +62,63 @@ impl FileStore {
         write_json_atomic(&self.paths.library_file(), library)
     }
 
+    // 保存书架元数据
+    pub fn save_shelf(&self, shelf: &Bookshelf) -> Result<(), AppError> {
+        ensure_supported_version(shelf.schema_version, "书架")?;
+        validate_id(&shelf.id)?;
+        let path = self.paths.shelf_file(&shelf.id)?;
+        write_json_atomic(&path, shelf)
+    }
+
+    // 读取书架元数据
+    pub fn load_shelf(&self, shelf_id: &str) -> Result<Bookshelf, AppError> {
+        validate_id(shelf_id)?;
+        let path = self.paths.shelf_file(shelf_id)?;
+        let shelf: Bookshelf = read_json(&path)?;
+        ensure_supported_version(shelf.schema_version, "书架")?;
+        Ok(shelf)
+    }
+
+    // 列出全部书架元数据
+    pub fn list_shelves(&self) -> Result<Vec<Bookshelf>, AppError> {
+        let shelves_dir = self.paths.shelves_dir();
+        let mut shelves = Vec::new();
+        // 书架目录不存在视为空列表
+        let entries = match fs::read_dir(&shelves_dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(shelves),
+            Err(err) => return Err(AppError::io(&shelves_dir, err)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|err| AppError::io(&shelves_dir, err))?;
+            let path = entry.path();
+            // 仅处理 .json 书架文件
+            if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
+            }
+            let shelf: Bookshelf = read_json(&path)?;
+            ensure_supported_version(shelf.schema_version, "书架")?;
+            shelves.push(shelf);
+        }
+        shelves.sort_by(|a, b| a.sort_order.cmp(&b.sort_order).then(a.id.cmp(&b.id)));
+        Ok(shelves)
+    }
+
+    // 删除书架元数据文件
+    pub fn delete_shelf(&self, shelf_id: &str) -> Result<(), AppError> {
+        validate_id(shelf_id)?;
+        let path = self.paths.shelf_file(shelf_id)?;
+        remove_file_or_not_found(&path, &format!("书架不存在：{shelf_id}"))
+    }
+
     // 保存书籍元数据
     pub fn save_book(&self, book: &Book) -> Result<(), AppError> {
         ensure_supported_version(book.schema_version, "书籍")?;
         validate_id(&book.id)?;
+        // 校验所属书架 ID 格式
+        if let Some(shelf_id) = &book.shelf_id {
+            validate_id(shelf_id)?;
+        }
         let path = self.paths.book_file(&book.id)?;
         write_json_atomic(&path, book)
     }
@@ -108,7 +161,12 @@ impl FileStore {
             ensure_supported_version(book.schema_version, "书籍")?;
             books.push(book);
         }
-        books.sort_by(|a, b| a.sort_order.cmp(&b.sort_order).then(a.id.cmp(&b.id)));
+        books.sort_by(|a, b| {
+            book_group_key(a)
+                .cmp(&book_group_key(b))
+                .then(a.sort_order.cmp(&b.sort_order))
+                .then(a.id.cmp(&b.id))
+        });
         Ok(books)
     }
 
@@ -347,6 +405,11 @@ impl FileStore {
         assets.sort_by(|a, b| a.hash.cmp(&b.hash));
         Ok(assets)
     }
+}
+
+// 计算书籍分组排序键（未上架为空串，其余为书架 ID）
+fn book_group_key(book: &Book) -> &str {
+    book.shelf_id.as_deref().unwrap_or("")
 }
 
 // 删除文件并将缺失转换为未找到错误

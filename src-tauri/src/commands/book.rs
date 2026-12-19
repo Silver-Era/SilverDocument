@@ -10,10 +10,24 @@ pub fn book_list(state: State<'_, AppState>) -> Result<Vec<Book>, AppError> {
     state.with_session(book_service::list_books)
 }
 
-// 创建书籍
+// 创建书籍（未指定书架时默认不上架）
 #[tauri::command(rename_all = "snake_case")]
-pub fn book_create(state: State<'_, AppState>, name: String) -> Result<Book, AppError> {
-    state.with_session(|session| book_service::create_book(session, &name))
+pub fn book_create(
+    state: State<'_, AppState>,
+    name: String,
+    shelf_id: Option<String>,
+) -> Result<Book, AppError> {
+    state.with_session(|session| book_service::create_book_in_shelf(session, &name, shelf_id))
+}
+
+// 上架或下架书籍（shelf_id 为空表示下架到未上架组）
+#[tauri::command(rename_all = "snake_case")]
+pub fn book_shelve(
+    state: State<'_, AppState>,
+    id: String,
+    shelf_id: Option<String>,
+) -> Result<Book, AppError> {
+    state.with_session(|session| book_service::shelve_book(session, &id, shelf_id))
 }
 
 // 更新书籍名称或简介

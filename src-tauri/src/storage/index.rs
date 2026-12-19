@@ -1,4 +1,4 @@
-use crate::domain::model::{AssetMeta, Book, Directory, Document, Note};
+use crate::domain::model::{AssetMeta, Book, Bookshelf, Directory, Document, Note};
 use crate::domain::validation::validate_hash;
 use crate::infra::error::AppError;
 use crate::storage::file_store::FileStore;
@@ -10,7 +10,7 @@ use std::fs;
 use std::path::Path;
 
 // 索引结构版本
-pub const INDEX_SCHEMA_VERSION: u32 = 3;
+pub const INDEX_SCHEMA_VERSION: u32 = 4;
 
 // 元数据键名
 const META_INDEX_SCHEMA_VERSION: &str = "index_schema_version";
@@ -21,6 +21,7 @@ const META_REBUILT_AT: &str = "rebuilt_at";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct IndexStats {
     pub library_id: String,
+    pub shelf_count: usize,
     pub book_count: usize,
     pub directory_count: usize,
     pub document_count: usize,
@@ -76,10 +77,16 @@ impl IndexStore {
         let documents_ready = self.table_has_column("documents", "content_text")?
             && self.table_has_column("documents", "directory_id")?;
         let notes_ready = self.table_has_column("notes", "content_text")?;
+        let shelves_ready = self.table_exists("shelves")?
+            && self.table_has_column("books", "shelf_id")?;
         let expected_version = INDEX_SCHEMA_VERSION.to_string();
         let version_matches = stored_version.as_deref() == Some(expected_version.as_str());
         // 旧版结构或缺少新列时整体重建索引表（索引为派生数据，可直接丢弃）
-        if !documents_ready || !notes_ready || (!version_matches && stored_version.is_some()) {
+        if !documents_ready
+            || !notes_ready
+            || !shelves_ready
+            || (!version_matches && stored_version.is_some())
+        {
             self.conn
                 .execute_batch(
                     "DROP TABLE IF EXISTS document_assets;
@@ -88,12 +95,33 @@ impl IndexStore {
                      DROP TABLE IF EXISTS notes;
                      DROP TABLE IF EXISTS assets;
                      DROP TABLE IF EXISTS books;
+                     DROP TABLE IF EXISTS shelves;
                      DROP TABLE IF EXISTS meta;",
                 )
                 .map_err(db_err)?;
             self.initialize_schema()?;
         }
+        // 旧索引重建完成后再创建依赖新列的索引
+        self.conn
+            .execute_batch(
+                "CREATE INDEX IF NOT EXISTS idx_books_shelf_sort
+                    ON books(shelf_id, sort_order, id);",
+            )
+            .map_err(db_err)?;
         Ok(())
+    }
+
+    // 判断表是否存在
+    fn table_exists(&self, table: &str) -> Result<bool, AppError> {
+        let count: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                params![table],
+                |row| row.get(0),
+            )
+            .map_err(db_err)?;
+        Ok(count > 0)
     }
 
     // 判断表是否包含指定列
@@ -102,6 +130,7 @@ impl IndexStore {
             "documents" => "PRAGMA table_info(documents)",
             "notes" => "PRAGMA table_info(notes)",
             "directories" => "PRAGMA table_info(directories)",
+            "books" => "PRAGMA table_info(books)",
             _ => return Ok(false),
         };
         let mut stmt = self.conn.prepare(sql).map_err(db_err)?;
@@ -132,16 +161,24 @@ impl IndexStore {
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS shelves (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    sort_order INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_shelves_sort
+                    ON shelves(sort_order, id);
                 CREATE TABLE IF NOT EXISTS books (
                     id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
+                    shelf_id TEXT,
                     sort_order INTEGER NOT NULL,
                     description TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
-                CREATE INDEX IF NOT EXISTS idx_books_sort
-                    ON books(sort_order, id);
                 CREATE TABLE IF NOT EXISTS directories (
                     id TEXT PRIMARY KEY,
                     book_id TEXT NOT NULL,
@@ -227,14 +264,46 @@ impl IndexStore {
             && stored_library_id.as_deref() == Some(library_id))
     }
 
+    // 写入书架索引
+    pub fn upsert_shelf(&mut self, shelf: &Bookshelf) -> Result<(), AppError> {
+        self.conn
+            .execute(
+                "INSERT INTO shelves (id, name, sort_order, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    sort_order = excluded.sort_order,
+                    created_at = excluded.created_at,
+                    updated_at = excluded.updated_at",
+                params![
+                    shelf.id,
+                    shelf.name,
+                    shelf.sort_order,
+                    shelf.created_at,
+                    shelf.updated_at
+                ],
+            )
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    // 删除书架索引
+    pub fn remove_shelf(&mut self, shelf_id: &str) -> Result<(), AppError> {
+        self.conn
+            .execute("DELETE FROM shelves WHERE id = ?1", params![shelf_id])
+            .map_err(db_err)?;
+        Ok(())
+    }
+
     // 写入书籍索引
     pub fn upsert_book(&mut self, book: &Book) -> Result<(), AppError> {
         self.conn
             .execute(
-                "INSERT INTO books (id, name, sort_order, description, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                "INSERT INTO books (id, name, shelf_id, sort_order, description, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                  ON CONFLICT(id) DO UPDATE SET
                     name = excluded.name,
+                    shelf_id = excluded.shelf_id,
                     sort_order = excluded.sort_order,
                     description = excluded.description,
                     created_at = excluded.created_at,
@@ -242,6 +311,7 @@ impl IndexStore {
                 params![
                     book.id,
                     book.name,
+                    book.shelf_id,
                     book.sort_order,
                     book.description,
                     book.created_at,
@@ -411,6 +481,7 @@ impl IndexStore {
     // 从文件真源全量重建索引
     pub fn rebuild_from_files(&mut self, store: &FileStore) -> Result<IndexStats, AppError> {
         let library = store.open_library()?;
+        let shelves = store.list_shelves()?;
         let books = store.list_books()?;
         let notes = store.list_notes()?;
         let assets = store.list_asset_meta()?;
@@ -426,6 +497,9 @@ impl IndexStore {
         let tx = self.conn.transaction().map_err(db_err)?;
         clear_tables(&tx)?;
 
+        for shelf in &shelves {
+            insert_shelf_in_tx(&tx, shelf)?;
+        }
         for book in &books {
             insert_book_in_tx(&tx, book)?;
         }
@@ -462,12 +536,18 @@ impl IndexStore {
 
         Ok(IndexStats {
             library_id: library.id,
+            shelf_count: shelves.len(),
             book_count: books.len(),
             directory_count,
             document_count,
             note_count: notes.len(),
             asset_count: assets.len(),
         })
+    }
+
+    // 获取索引中的书架数量
+    pub fn shelf_count(&self) -> Result<usize, AppError> {
+        self.count_table("shelves")
     }
 
     // 获取索引中的书籍数量
@@ -499,6 +579,7 @@ impl IndexStore {
     fn count_table(&self, table: &str) -> Result<usize, AppError> {
         // 表名来自内部常量白名单
         let sql = match table {
+            "shelves" => "SELECT COUNT(*) FROM shelves",
             "books" => "SELECT COUNT(*) FROM books",
             "directories" => "SELECT COUNT(*) FROM directories",
             "documents" => "SELECT COUNT(*) FROM documents",
@@ -628,6 +709,7 @@ fn clear_tables(tx: &Transaction<'_>) -> Result<(), AppError> {
     tx.execute("DELETE FROM documents", []).map_err(db_err)?;
     tx.execute("DELETE FROM directories", []).map_err(db_err)?;
     tx.execute("DELETE FROM books", []).map_err(db_err)?;
+    tx.execute("DELETE FROM shelves", []).map_err(db_err)?;
     tx.execute("DELETE FROM notes", []).map_err(db_err)?;
     tx.execute("DELETE FROM assets", []).map_err(db_err)?;
     Ok(())
@@ -644,13 +726,36 @@ fn set_meta_in_tx(tx: &Transaction<'_>, key: &str, value: &str) -> Result<(), Ap
     Ok(())
 }
 
+// 在事务中写入书架索引
+fn insert_shelf_in_tx(tx: &Transaction<'_>, shelf: &Bookshelf) -> Result<(), AppError> {
+    tx.execute(
+        "INSERT INTO shelves (id, name, sort_order, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            sort_order = excluded.sort_order,
+            created_at = excluded.created_at,
+            updated_at = excluded.updated_at",
+        params![
+            shelf.id,
+            shelf.name,
+            shelf.sort_order,
+            shelf.created_at,
+            shelf.updated_at
+        ],
+    )
+    .map_err(db_err)?;
+    Ok(())
+}
+
 // 在事务中写入书籍索引
 fn insert_book_in_tx(tx: &Transaction<'_>, book: &Book) -> Result<(), AppError> {
     tx.execute(
-        "INSERT INTO books (id, name, sort_order, description, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        "INSERT INTO books (id, name, shelf_id, sort_order, description, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT(id) DO UPDATE SET
             name = excluded.name,
+            shelf_id = excluded.shelf_id,
             sort_order = excluded.sort_order,
             description = excluded.description,
             created_at = excluded.created_at,
@@ -658,6 +763,7 @@ fn insert_book_in_tx(tx: &Transaction<'_>, book: &Book) -> Result<(), AppError> 
         params![
             book.id,
             book.name,
+            book.shelf_id,
             book.sort_order,
             book.description,
             book.created_at,

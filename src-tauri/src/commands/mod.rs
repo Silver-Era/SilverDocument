@@ -5,4 +5,5 @@ pub mod document;
 pub mod library;
 pub mod note;
 pub mod search;
+pub mod shelf;
 pub mod system;
