@@ -16,8 +16,12 @@ function format_time(value: string): string {
   return value.replace("T", " ").slice(0, 16);
 }
 
+interface SearchViewProps {
+  on_open_result?: (record: SearchRecord) => void;
+}
+
 // 检索视图：按关键词搜索书籍、文档与小记
-export default function SearchView() {
+export default function SearchView({ on_open_result }: SearchViewProps) {
   // 搜索关键词
   const [keyword, set_keyword] = useState("");
   // 搜索范围
@@ -105,14 +109,22 @@ export default function SearchView() {
           <ul className="search-results">
             {results.map((record) => (
               <li key={`${record.kind}-${record.id}`} className="search-result">
-                <div className="search-result-head">
-                  <span className={`kind-badge kind-${record.kind}`}>
-                    {KIND_LABELS[record.kind] ?? record.kind}
+                <button
+                  type="button"
+                  className="search-result-button"
+                  onClick={() => on_open_result?.(record)}
+                  disabled={!on_open_result}
+                  title="打开该结果"
+                >
+                  <span className="search-result-head">
+                    <span className={`kind-badge kind-${record.kind}`}>
+                      {KIND_LABELS[record.kind] ?? record.kind}
+                    </span>
+                    <span className="search-result-title">{record.title || "未命名"}</span>
+                    <span className="search-result-time">{format_time(record.updated_at)}</span>
                   </span>
-                  <span className="search-result-title">{record.title || "未命名"}</span>
-                  <span className="search-result-time">{format_time(record.updated_at)}</span>
-                </div>
-                {record.snippet && <p className="search-result-snippet">{record.snippet}</p>}
+                  {record.snippet && <span className="search-result-snippet">{record.snippet}</span>}
+                </button>
               </li>
             ))}
           </ul>

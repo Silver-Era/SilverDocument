@@ -6,10 +6,17 @@ import LibraryGate from "../modules/library/LibraryGate";
 import BookshelfView from "../modules/bookshelf/BookshelfView";
 import NotesView from "../modules/notes/NotesView";
 import SearchView from "../modules/search/SearchView";
+import type { SearchRecord } from "../shared/ipc/types";
 import "./App.css";
 
 // 全局导航分区
 type NavSection = "bookshelf" | "notes" | "search" | "settings";
+
+// 跨视图跳转目标
+type JumpTarget =
+  | { kind: "book"; book_id: string }
+  | { kind: "document"; book_id: string; document_id: string }
+  | { kind: "note"; note_id: string };
 
 // 导航项配置
 const NAV_ITEMS: { id: NavSection; label: string; hint: string }[] = [
@@ -36,6 +43,22 @@ function App() {
   const [activeSection, setActiveSection] = useState<NavSection>("bookshelf");
   // 设置页操作错误
   const [settingsError, setSettingsError] = useState<string | null>(null);
+  // 搜索结果跳转目标
+  const [jump_target, set_jump_target] = useState<JumpTarget | null>(null);
+
+  // 处理搜索结果点击：切换到对应视图并定位条目
+  function handle_open_search_result(record: SearchRecord) {
+    if (record.kind === "book") {
+      set_jump_target({ kind: "book", book_id: record.id });
+      setActiveSection("bookshelf");
+    } else if (record.kind === "document" && record.book_id) {
+      set_jump_target({ kind: "document", book_id: record.book_id, document_id: record.id });
+      setActiveSection("bookshelf");
+    } else if (record.kind === "note") {
+      set_jump_target({ kind: "note", note_id: record.id });
+      setActiveSection("notes");
+    }
+  }
 
   useEffect(() => {
     // 标记组件是否仍挂载
@@ -124,9 +147,27 @@ function App() {
           </div>
         </header>
 
-        {activeSection === "bookshelf" && <BookshelfView />}
-        {activeSection === "notes" && <NotesView />}
-        {activeSection === "search" && <SearchView />}
+        {activeSection === "bookshelf" && (
+          <BookshelfView
+            focus={
+              jump_target && jump_target.kind !== "note"
+                ? {
+                    book_id: jump_target.book_id,
+                    document_id:
+                      jump_target.kind === "document" ? jump_target.document_id : undefined,
+                  }
+                : null
+            }
+            on_focus_consumed={() => set_jump_target(null)}
+          />
+        )}
+        {activeSection === "notes" && (
+          <NotesView
+            focus_note_id={jump_target?.kind === "note" ? jump_target.note_id : null}
+            on_focus_consumed={() => set_jump_target(null)}
+          />
+        )}
+        {activeSection === "search" && <SearchView on_open_result={handle_open_search_result} />}
         {activeSection === "settings" && (
           <section className="settings-panel">
             <div className="panel-card">

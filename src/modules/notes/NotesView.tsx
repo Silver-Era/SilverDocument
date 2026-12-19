@@ -10,8 +10,13 @@ function format_time(value: string): string {
   return value.replace("T", " ").slice(0, 16);
 }
 
+interface NotesViewProps {
+  focus_note_id?: string | null;
+  on_focus_consumed?: () => void;
+}
+
 // 小记视图：独立于书架的随手记录
-export default function NotesView() {
+export default function NotesView({ focus_note_id, on_focus_consumed }: NotesViewProps) {
   // 小记摘要列表
   const [notes, set_notes] = useState<NoteSummary[]>([]);
   // 当前选中小记 ID
@@ -42,6 +47,14 @@ export default function NotesView() {
   useEffect(() => {
     void load_notes();
   }, []);
+
+  // 响应搜索或外部跳转定位小记
+  useEffect(() => {
+    if (!focus_note_id)
+      return;
+    set_selected_id(focus_note_id);
+    on_focus_consumed?.();
+  }, [focus_note_id]);
 
   // 选中小记变化时加载完整内容
   useEffect(() => {

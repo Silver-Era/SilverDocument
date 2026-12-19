@@ -96,10 +96,19 @@ function BookTreeItem({ node, depth, selected_id, on_select, on_delete }: BookTr
   );
 }
 
+interface BookshelfViewProps {
+  focus?: { book_id: string; document_id?: string } | null;
+  on_focus_consumed?: () => void;
+}
+
 // 书架视图：书籍树、子书籍、文档列表
-export default function BookshelfView() {
+export default function BookshelfView({ focus, on_focus_consumed }: BookshelfViewProps) {
   // 书籍树
   const [tree, set_tree] = useState<BookTreeNode[]>([]);
+  // 书籍树是否已加载完成
+  const [tree_loaded, set_tree_loaded] = useState(false);
+  // 切书后待选中的文档 ID
+  const [pending_doc_id, set_pending_doc_id] = useState<string | null>(null);
   // 当前选中书籍 ID
   const [selected_book_id, set_selected_book_id] = useState<string | null>(null);
   // 当前书籍下的文档摘要列表
@@ -135,6 +144,8 @@ export default function BookshelfView() {
       set_tree(roots);
     } catch (err) {
       set_error(parse_app_error(err).message);
+    } finally {
+      set_tree_loaded(true);
     }
   }
 
@@ -153,22 +164,38 @@ export default function BookshelfView() {
   }, []);
 
   useEffect(() => {
-    // 树刷新后若选中书籍已不存在则清理选择
-    if (selected_book_id && !find_node(tree, selected_book_id)) {
+    // 树加载完成后若选中书籍已不存在则清理选择
+    if (tree_loaded && selected_book_id && !find_node(tree, selected_book_id)) {
       set_selected_book_id(null);
       set_documents([]);
       set_selected_doc_id(null);
     }
-  }, [tree, selected_book_id]);
+  }, [tree, tree_loaded, selected_book_id]);
 
   useEffect(() => {
-    set_selected_doc_id(null);
+    // 切书时应用待选中文档并加载新书文档列表
+    set_selected_doc_id(pending_doc_id);
+    set_pending_doc_id(null);
     if (!selected_book_id) {
       set_documents([]);
       return;
     }
     void load_documents(selected_book_id);
   }, [selected_book_id]);
+
+  // 响应搜索或外部跳转定位
+  useEffect(() => {
+    if (!focus)
+      return;
+    if (selected_book_id === focus.book_id) {
+      set_selected_doc_id(focus.document_id ?? null);
+      void load_documents(focus.book_id);
+    } else {
+      set_pending_doc_id(focus.document_id ?? null);
+      set_selected_book_id(focus.book_id);
+    }
+    on_focus_consumed?.();
+  }, [focus]);
 
   // 选中文档变化时加载完整正文
   useEffect(() => {
