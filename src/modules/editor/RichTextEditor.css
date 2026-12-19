@@ -25,9 +25,40 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 3px 7px;
-  padding-bottom: 7px;
+  padding: 4px 6px;
   margin-bottom: 6px;
-  border-bottom: 1px solid var(--color-border);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-paper);
+}
+
+.editor-toolbar-collapsed {
+  justify-content: space-between;
+  padding: 2px 6px;
+  border-style: dashed;
+}
+
+.toolbar-collapsed-hint {
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
+.toolbar-collapse-button {
+  margin-left: auto;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.toolbar-collapse-button:hover {
+  border-color: var(--color-border);
+  background: #fff;
+  color: var(--color-accent);
 }
 
 .toolbar-group {
@@ -171,6 +202,74 @@
   height: 0;
   color: var(--color-muted);
   pointer-events: none;
+}
+
+.shortcut-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 6px;
+  padding: 7px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  box-shadow: 0 4px 14px rgba(30, 40, 50, 0.08);
+}
+
+.shortcut-picker-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.shortcut-picker-tip {
+  flex: 1;
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
+.shortcut-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.shortcut-picker-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.shortcut-picker-item:hover {
+  border-color: var(--color-border);
+  background: var(--color-paper);
+}
+
+.shortcut-picker-trigger {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-family: Consolas, "Cascadia Code", monospace;
+  font-size: 11px;
+}
+
+.shortcut-picker-content {
+  overflow: hidden;
+  color: var(--color-ink-soft);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .encrypt-dialog-overlay {

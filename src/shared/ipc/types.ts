@@ -132,6 +132,17 @@ export interface FileChain {
   updated_at: string;
 }
 
+// 应用级快捷词
+export interface ShortcutWord {
+  schema_version: number;
+  id: string;
+  trigger: string;
+  content: string;
+  description: string;
+  created_at: string;
+  updated_at: string;
+}
+
 // 小记
 export interface NoteRecord {
   schema_version: number;

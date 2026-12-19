@@ -24,6 +24,11 @@ export function file_chain_add_attachment(
   return invoke<FileChain>("file_chain_add_attachment", { book_id, asset_hash, title });
 }
 
+// 自动扫描书籍内文档并建立文件链（mode: append 追加缺失 / rebuild 重建文档链）
+export function file_chain_scan(book_id: string, mode: "append" | "rebuild" = "append"): Promise<FileChain> {
+  return invoke<FileChain>("file_chain_scan", { book_id, mode });
+}
+
 // 移除文件链链项
 export function file_chain_remove_item(book_id: string, item_id: string): Promise<FileChain> {
   return invoke<FileChain>("file_chain_remove_item", { book_id, item_id });

@@ -572,6 +572,97 @@ fn dispatch_file_chain_lifecycle() {
 }
 
 #[test]
+fn dispatch_file_chain_scan_and_shortcut_words() {
+    let (dir, state) = temp_state();
+    let root = dir.path().join("library");
+    let root_text = root.to_string_lossy().into_owned();
+    assert_ok(dispatch(
+        &state,
+        "POST",
+        "/api/v1/library/create",
+        "",
+        json!({ "root": root_text, "name": "扫描库" }).to_string().as_bytes(),
+    ));
+    let book = assert_ok(dispatch(
+        &state,
+        "POST",
+        "/api/v1/books",
+        "",
+        r#"{"name":"扫描书"}"#.as_bytes(),
+    ));
+    let book_id = book["id"].as_str().expect("缺少书籍 ID").to_string();
+    assert_ok(dispatch(
+        &state,
+        "POST",
+        "/api/v1/documents",
+        "",
+        json!({ "book_id": book_id, "title": "扫描文档" }).to_string().as_bytes(),
+    ));
+    // 无请求体的自动扫描应默认追加模式
+    let scanned = assert_ok(dispatch(
+        &state,
+        "POST",
+        &format!("/api/v1/books/{book_id}/file-chain/scan"),
+        "",
+        b"",
+    ));
+    assert_eq!(scanned["items"].as_array().expect("应返回链项数组").len(), 1);
+    // 重建模式
+    let rebuilt = assert_ok(dispatch(
+        &state,
+        "POST",
+        &format!("/api/v1/books/{book_id}/file-chain/scan"),
+        "",
+        json!({ "mode": "rebuild" }).to_string().as_bytes(),
+    ));
+    assert_eq!(rebuilt["items"].as_array().expect("应返回链项数组").len(), 1);
+
+    // 快捷词 CRUD 与校验
+    let initial = assert_ok(dispatch(&state, "GET", "/api/v1/shortcut-words", "", b""));
+    assert!(initial.as_array().expect("应返回数组").is_empty());
+    let created = assert_ok(dispatch(
+        &state,
+        "POST",
+        "/api/v1/shortcut-words",
+        "",
+        json!({ "trigger": ";sig", "content": "此致敬礼", "description": "署名" })
+            .to_string()
+            .as_bytes(),
+    ));
+    let word_id = created["id"].as_str().expect("缺少快捷词 ID").to_string();
+    assert_eq!(created["trigger"], ";sig");
+    // 重复触发词返回冲突
+    let duplicate = dispatch(
+        &state,
+        "POST",
+        "/api/v1/shortcut-words",
+        "",
+        json!({ "trigger": ";SIG", "content": "重复" }).to_string().as_bytes(),
+    );
+    assert_ne!(duplicate.status, 200);
+    assert_eq!(response_json(&duplicate)["error"]["code"], "conflict");
+    let listed = assert_ok(dispatch(&state, "GET", "/api/v1/shortcut-words", "", b""));
+    assert_eq!(listed.as_array().expect("应返回数组").len(), 1);
+    let updated = assert_ok(dispatch(
+        &state,
+        "PATCH",
+        &format!("/api/v1/shortcut-words/{word_id}"),
+        "",
+        json!({ "trigger": ";sign", "content": "此致\n敬礼" }).to_string().as_bytes(),
+    ));
+    assert_eq!(updated["trigger"], ";sign");
+    assert_ok(dispatch(
+        &state,
+        "DELETE",
+        &format!("/api/v1/shortcut-words/{word_id}"),
+        "",
+        b"",
+    ));
+    let after = assert_ok(dispatch(&state, "GET", "/api/v1/shortcut-words", "", b""));
+    assert!(after.as_array().expect("应返回数组").is_empty());
+}
+
+#[test]
 fn http_server_requires_token_and_serves_health() {
     let dir = tempdir().expect("创建临时目录失败");
     let config_dir = dir.path().join("config");

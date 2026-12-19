@@ -1,0 +1,120 @@
+.shortcut-words-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.shortcut-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-paper);
+}
+
+.shortcut-form-row {
+  display: flex;
+  gap: 8px;
+}
+
+.shortcut-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--color-ink-soft);
+  font-size: 12px;
+}
+
+.shortcut-form-trigger {
+  flex: 0 0 180px;
+}
+
+.shortcut-form-description {
+  flex: 1;
+  min-width: 0;
+}
+
+.shortcut-form-field input,
+.shortcut-form-field textarea {
+  padding: 6px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.shortcut-form-field input:focus,
+.shortcut-form-field textarea:focus {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
+}
+
+.shortcut-form-field textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.shortcut-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.shortcut-word-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.shortcut-word-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 9px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: #fff;
+}
+
+.shortcut-word-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.shortcut-word-trigger {
+  align-self: flex-start;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-family: Consolas, "Cascadia Code", monospace;
+  font-size: 12px;
+}
+
+.shortcut-word-description {
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
+.shortcut-word-content {
+  margin: 0;
+  color: var(--color-ink-soft);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.shortcut-word-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 8px;
+}

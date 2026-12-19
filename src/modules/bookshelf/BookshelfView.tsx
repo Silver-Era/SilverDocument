@@ -41,10 +41,19 @@ import FileChainPanel from "./FileChainPanel";
 import ReadingWindow from "./ReadingWindow";
 import {
   build_book_tree,
+  find_ancestor_directory_ids,
   find_parent_of,
   get_container_children,
   type BookTreeItem,
 } from "./tree";
+import {
+  expand_directory_ids,
+  is_directory_expanded,
+  load_expanded_map,
+  save_expanded_map,
+  set_directory_expanded,
+  type ExpandedMap,
+} from "./fold_memory";
 import "./BookshelfView.css";
 
 type NodeSelection = { kind: "directory" | "document"; id: string };
@@ -70,6 +79,9 @@ interface NodeItemProps {
   ) => void;
   on_drop: (event: DragEvent<HTMLDivElement>, kind: "directory" | "document", id: string) => void;
   on_drag_end: () => void;
+  // 目录展开状态映射与切换回调（由书籍维度统一管理并持久化）
+  expanded_map: ExpandedMap;
+  on_toggle_expanded: (directory_id: string, expanded: boolean) => void;
 }
 
 // 递归渲染目录/文档树节点
@@ -83,9 +95,11 @@ function NodeItem({
   on_drag_over,
   on_drop,
   on_drag_end,
+  expanded_map,
+  on_toggle_expanded,
 }: NodeItemProps) {
-  // 目录展开状态
-  const [expanded, set_expanded] = useState(true);
+  // 目录展开状态：优先读取记忆，未记忆时仅根级默认展开
+  const expanded = is_directory_expanded(expanded_map, item.id, depth);
   const is_selected =
     selected_node !== null &&
     selected_node.kind === item.kind &&
@@ -113,7 +127,7 @@ function NodeItem({
             title={expanded ? "折叠目录" : "展开目录"}
             onClick={(event) => {
               event.stopPropagation();
-              set_expanded((value) => !value);
+              on_toggle_expanded(item.id, !expanded);
             }}
           >
             {expanded ? "▾" : "▸"}
@@ -140,6 +154,8 @@ function NodeItem({
                 on_drag_over={on_drag_over}
                 on_drop={on_drop}
                 on_drag_end={on_drag_end}
+                expanded_map={expanded_map}
+                on_toggle_expanded={on_toggle_expanded}
               />
             ))}
           </div>
@@ -196,6 +212,11 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
   const [selected_shelf_id, set_selected_shelf_id] = useState<string | null>(null);
   // 新建书架输入
   const [new_shelf_name, set_new_shelf_name] = useState("");
+  // 正在重命名的书架 ID 与输入草稿
+  const [renaming_shelf_id, set_renaming_shelf_id] = useState<string | null>(null);
+  const [rename_shelf_name, set_rename_shelf_name] = useState("");
+  // 当前书籍目录展开状态记忆
+  const [expanded_map, set_expanded_map] = useState<ExpandedMap>({});
   // 当前选中书籍 ID
   const [selected_book_id, set_selected_book_id] = useState<string | null>(null);
   // 切换书籍时待选中的节点
@@ -361,6 +382,10 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
     set_selected_node(pending);
     set_loaded_document(null);
     set_doc_error(null);
+    // 切换书籍时恢复该书的目录折叠记忆
+    set_expanded_map(
+      selected_book_id ? load_expanded_map(window.localStorage, selected_book_id) : {},
+    );
     if (!selected_book_id) {
       set_directories([]);
       set_documents([]);
@@ -438,6 +463,32 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
       cancelled = true;
     };
   }, [selected_document_id]);
+
+  // 选中节点位于折叠目录内时自动展开其祖先目录
+  useEffect(() => {
+    if (!selected_node || !selected_book_id)
+      return;
+    const ancestors = find_ancestor_directory_ids(tree, selected_node.kind, selected_node.id);
+    if (ancestors.length === 0)
+      return;
+    set_expanded_map((previous) => {
+      const next = expand_directory_ids(previous, ancestors);
+      // 仅在状态变化时写回本地记忆
+      if (next !== previous)
+        save_expanded_map(window.localStorage, selected_book_id, next);
+      return next;
+    });
+  }, [selected_node, tree, selected_book_id]);
+
+  // 切换目录展开/折叠并持久化到当前书籍的折叠记忆
+  function handle_toggle_expanded(directory_id: string, expanded: boolean) {
+    set_expanded_map((previous) => {
+      const next = set_directory_expanded(previous, directory_id, expanded);
+      if (next !== previous && selected_book_id)
+        save_expanded_map(window.localStorage, selected_book_id, next);
+      return next;
+    });
+  }
 
   // 响应搜索或外部跳转定位
   useEffect(() => {
@@ -553,18 +604,34 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
     }
   }
 
-  // 重命名当前书架
-  async function handle_rename_shelf(shelf: Bookshelf) {
-    const name = window.prompt("输入新的书架名称", shelf.name);
-    if (name === null)
+  // 进入书架重命名编辑状态
+  function begin_rename_shelf(shelf: Bookshelf) {
+    set_renaming_shelf_id(shelf.id);
+    set_rename_shelf_name(shelf.name);
+    set_error(null);
+  }
+
+  // 取消书架重命名
+  function cancel_rename_shelf() {
+    set_renaming_shelf_id(null);
+    set_rename_shelf_name("");
+  }
+
+  // 提交书架重命名（默认书架与普通书架共用同一流程）
+  async function handle_submit_rename_shelf(shelf: Bookshelf) {
+    const name = rename_shelf_name.trim();
+    // 名称未变化时直接退出编辑态
+    if (!name || name === shelf.name) {
+      cancel_rename_shelf();
       return;
-    if (!name.trim() || name.trim() === shelf.name)
-      return;
+    }
     set_busy(true);
     set_error(null);
     try {
-      await shelf_update(shelf.id, name.trim());
+      await shelf_update(shelf.id, name);
       await load_shelves();
+      set_renaming_shelf_id(null);
+      set_rename_shelf_name("");
     } catch (err) {
       set_error(parse_app_error(err).message);
     } finally {
@@ -926,7 +993,9 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
                   key={shelf.id}
                   type="button"
                   className={`shelf-tab${shelf.id === selected_shelf_id ? " shelf-tab-active" : ""}`}
+                  title="双击重命名书架"
                   onClick={() => set_selected_shelf_id(shelf.id)}
+                  onDoubleClick={() => begin_rename_shelf(shelf)}
                 >
                   {shelf.name}
                 </button>
@@ -954,26 +1023,62 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
               新建书架
             </button>
           </div>
-          {selected_shelf && (
-            <div className="shelf-actions">
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => void handle_rename_shelf(selected_shelf)}
-                disabled={busy}
-              >
-                重命名书架
-              </button>
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => void handle_delete_shelf(selected_shelf)}
-                disabled={busy}
-              >
-                删除书架
-              </button>
-            </div>
-          )}
+          {selected_shelf &&
+            (renaming_shelf_id === selected_shelf.id ? (
+              <div className="shelf-rename-row">
+                <input
+                  type="text"
+                  className="shelf-rename-input"
+                  value={rename_shelf_name}
+                  onChange={(event) => set_rename_shelf_name(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter")
+                      void handle_submit_rename_shelf(selected_shelf);
+                    else if (event.key === "Escape")
+                      cancel_rename_shelf();
+                  }}
+                  placeholder="新的书架名称"
+                  aria-label="新的书架名称"
+                  autoFocus
+                  disabled={busy}
+                />
+                <button
+                  type="button"
+                  className="button-secondary"
+                  onClick={() => void handle_submit_rename_shelf(selected_shelf)}
+                  disabled={busy || !rename_shelf_name.trim()}
+                >
+                  保存
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={cancel_rename_shelf}
+                  disabled={busy}
+                >
+                  取消
+                </button>
+              </div>
+            ) : (
+              <div className="shelf-actions">
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => begin_rename_shelf(selected_shelf)}
+                  disabled={busy}
+                >
+                  重命名书架
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => void handle_delete_shelf(selected_shelf)}
+                  disabled={busy}
+                >
+                  删除书架
+                </button>
+              </div>
+            ))}
           <div className="create-row">
             <input
               type="text"
@@ -1211,6 +1316,8 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
                             set_dragging_node(null);
                             set_node_drop(null);
                           }}
+                          expanded_map={expanded_map}
+                          on_toggle_expanded={handle_toggle_expanded}
                         />
                       ))
                     )}

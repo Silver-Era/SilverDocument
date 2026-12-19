@@ -91,6 +91,27 @@ export function get_container_children(
   return find_directory_node(items, parent_id)?.children ?? [];
 }
 
+// 查找目标节点的祖先目录 ID 列表（从根到直接父级，不包含目录自身）
+export function find_ancestor_directory_ids(
+  items: BookTreeItem[],
+  kind: "directory" | "document",
+  id: string,
+): string[] {
+  function walk(nodes: BookTreeItem[], ancestors: string[]): string[] | null {
+    for (const node of nodes) {
+      if (node.kind === kind && node.id === id)
+        return ancestors;
+      if (node.kind === "directory") {
+        const found = walk(node.children, [...ancestors, node.id]);
+        if (found)
+          return found;
+      }
+    }
+    return null;
+  }
+  return walk(items, []) ?? [];
+}
+
 // 查找节点所在的父容器 ID（根级返回 null，找不到返回 undefined）
 export function find_parent_of(
   items: BookTreeItem[],

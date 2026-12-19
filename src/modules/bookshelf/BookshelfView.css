@@ -132,6 +132,29 @@
   gap: 10px;
 }
 
+.shelf-rename-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.shelf-rename-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  font-size: 12px;
+  outline: none;
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
+}
+
+.shelf-rename-row .button-secondary {
+  padding: 4px 7px;
+  font-size: 12px;
+}
+
 .text-button {
   padding: 0;
   border: none;

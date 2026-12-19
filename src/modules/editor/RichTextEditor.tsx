@@ -1,13 +1,28 @@
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { JSONContent } from "@tiptap/core";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { asset_import } from "../../shared/ipc/asset";
 import { parse_app_error } from "../../shared/ipc/error";
+import { shortcut_word_list } from "../../shared/ipc/shortcut";
 import { encrypt_text } from "../../shared/utils/crypto";
-import type { ProseMirrorDoc } from "../../shared/ipc/types";
+import { split_shortcut_lines } from "../../shared/utils/shortcut_words";
+import type { ProseMirrorDoc, ShortcutWord } from "../../shared/ipc/types";
 import { EDITOR_EXTENSIONS } from "./extensions";
+import { ShortcutWords } from "./shortcut_words_extension";
 import "./RichTextEditor.css";
+
+// 工具栏折叠偏好存储键
+const TOOLBAR_COLLAPSED_KEY = "silverdocument:editor-toolbar-collapsed";
+
+// 读取工具栏折叠偏好
+function load_toolbar_collapsed(): boolean {
+  try {
+    return window.localStorage.getItem(TOOLBAR_COLLAPSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 // 加密所选文本对话框状态
 interface EncryptDialogState {
@@ -53,6 +68,10 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
   // 使用 ref 持有最新回调，避免编辑器重复创建
   const on_change_ref = useRef(on_change);
   on_change_ref.current = on_change;
+  // 快捷词列表引用，供编辑器扩展实时读取
+  const shortcut_words_ref = useRef<ShortcutWord[]>([]);
+  const [shortcut_words, set_shortcut_words] = useState<ShortcutWord[]>([]);
+  const [shortcut_picker_open, set_shortcut_picker_open] = useState(false);
   // 附件导入中标记
   const [attaching, set_attaching] = useState(false);
   // 附件导入错误
@@ -61,10 +80,56 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
   const [encrypt_dialog, set_encrypt_dialog] = useState<EncryptDialogState | null>(null);
   const [encrypt_error, set_encrypt_error] = useState<string | null>(null);
   const [encrypting, set_encrypting] = useState(false);
+  // 工具栏折叠状态（持久化到本地存储）
+  const [toolbar_collapsed, set_toolbar_collapsed] = useState(load_toolbar_collapsed);
+
+  // 切换工具栏折叠状态并持久化偏好
+  function toggle_toolbar() {
+    set_toolbar_collapsed((previous) => {
+      const next = !previous;
+      try {
+        window.localStorage.setItem(TOOLBAR_COLLAPSED_KEY, next ? "1" : "0");
+      } catch {
+        // 忽略本地存储不可用导致的偏好保存失败
+      }
+      return next;
+    });
+  }
+
+  // 加载应用级快捷词，供工具栏选择与输入触发词展开使用
+  useEffect(() => {
+    let cancelled = false;
+    shortcut_word_list()
+      .then((list) => {
+        if (cancelled)
+          return;
+        const safe_list = Array.isArray(list) ? list : [];
+        shortcut_words_ref.current = safe_list;
+        set_shortcut_words(safe_list);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          shortcut_words_ref.current = [];
+          set_shortcut_words([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // 编辑器扩展集合：附加实时读取快捷词列表的快捷词扩展
+  const editor_extensions = useMemo(
+    () => [
+      ...EDITOR_EXTENSIONS,
+      ShortcutWords.configure({ get_words: () => shortcut_words_ref.current }),
+    ],
+    [],
+  );
 
   const editor = useEditor(
     {
-      extensions: EDITOR_EXTENSIONS,
+      extensions: editor_extensions,
       content: initial_content as unknown as JSONContent,
       shouldRerenderOnTransaction: true,
       editorProps: {
@@ -134,6 +199,23 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
       return;
     }
     editor.chain().focus().extendMarkRange("link").setLink({ href: url.trim() }).run();
+  }
+
+  // 从快捷键面板插入快捷词内容
+  function insert_shortcut_word(word: ShortcutWord) {
+    if (!editor)
+      return;
+    const lines = split_shortcut_lines(word.content);
+    const nodes: Record<string, unknown>[] = [];
+    lines.forEach((line, index) => {
+      if (index > 0)
+        nodes.push({ type: "hardBreak" });
+      if (line.length > 0)
+        nodes.push({ type: "text", text: line });
+    });
+    if (nodes.length > 0)
+      editor.chain().focus().insertContent(nodes).run();
+    set_shortcut_picker_open(false);
   }
 
   // 打开加密文本对话框并记录当前选区
@@ -213,6 +295,24 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
 
   return (
     <div className="rich-editor">
+      {toolbar_collapsed ? (
+        <div
+          className="editor-toolbar editor-toolbar-collapsed"
+          role="toolbar"
+          aria-label="编辑工具栏（已折叠）"
+        >
+          <span className="toolbar-collapsed-hint">工具栏已折叠 · 快捷键仍可使用</span>
+          <button
+            type="button"
+            className="toolbar-collapse-button"
+            title="展开编辑工具栏"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={toggle_toolbar}
+          >
+            展开工具栏 ▾
+          </button>
+        </div>
+      ) : (
       <div className="editor-toolbar" role="toolbar" aria-label="编辑工具栏">
         <div className="toolbar-group">
           <ToolbarButton
@@ -354,6 +454,13 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
         <div className="toolbar-group">
           <ToolbarButton
             editor={editor}
+            label="快捷词"
+            title="打开快捷词列表，点击即可快速插入预定义内容"
+            active={shortcut_picker_open}
+            on_click={() => set_shortcut_picker_open((value) => !value)}
+          />
+          <ToolbarButton
+            editor={editor}
             label={attaching ? "导入中…" : "插入附件"}
             title="从本地选择源码/音频/视频等文件，拷贝入库并插入文档"
             on_click={() => void handle_attach()}
@@ -365,8 +472,55 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
             on_click={handle_encrypt_click}
           />
         </div>
+        <button
+          type="button"
+          className="toolbar-collapse-button"
+          title="折叠编辑工具栏（偏好会被记住）"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={toggle_toolbar}
+        >
+          收起 ▴
+        </button>
       </div>
+      )}
       {attach_error && <p className="editor-error">附件导入失败：{attach_error}</p>}
+      {shortcut_picker_open && (
+        <div className="shortcut-picker" role="region" aria-label="快捷词列表">
+          <div className="shortcut-picker-head">
+            <strong>快捷词</strong>
+            <span className="shortcut-picker-tip">输入触发词后按空格 / Tab / 回车也可自动展开</span>
+            <button
+              type="button"
+              className="toolbar-collapse-button"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => set_shortcut_picker_open(false)}
+            >
+              关闭
+            </button>
+          </div>
+          {shortcut_words.length === 0 ? (
+            <p className="muted-text">暂未定义快捷词，请到「设置 → 快捷词」中添加。</p>
+          ) : (
+            <div className="shortcut-picker-list">
+              {shortcut_words.map((word) => (
+                <button
+                  key={word.id}
+                  type="button"
+                  className="shortcut-picker-item"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => insert_shortcut_word(word)}
+                  title={word.description || word.content}
+                >
+                  <span className="shortcut-picker-trigger">{word.trigger}</span>
+                  <span className="shortcut-picker-content">
+                    {word.content.length > 48 ? `${word.content.slice(0, 48)}…` : word.content}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       {encrypt_error && !encrypt_dialog && (
         <p className="editor-error">加密文本：{encrypt_error}</p>
       )}

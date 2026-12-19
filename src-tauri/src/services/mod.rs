@@ -9,6 +9,7 @@ pub mod note_service;
 pub mod ordering;
 pub mod search_service;
 pub mod shelf_service;
+pub mod shortcut_service;
 
 #[cfg(test)]
 mod service_tests;

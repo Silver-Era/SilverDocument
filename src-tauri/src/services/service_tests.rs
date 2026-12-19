@@ -3,7 +3,7 @@ use crate::infra::error::AppError;
 use crate::services::library_service::{self, AppState, LibraryInfo, LibrarySession};
 use crate::services::{
     asset_service, book_service, bookmark_service, directory_service, document_service,
-    file_chain_service, note_service, search_service, shelf_service,
+    file_chain_service, note_service, search_service, shelf_service, shortcut_service,
 };
 use crate::storage::file_store::FileStore;
 use serde_json::json;
@@ -1255,4 +1255,213 @@ fn file_chain_items_add_move_remove_and_cleanup() {
         .with_session(|session| file_chain_service::get_file_chain(session, &book_id))
         .expect("读取文件链失败");
     assert!(after_delete.items.is_empty());
+}
+
+#[test]
+fn file_chain_scan_builds_documents_in_tree_order_and_deduplicates() {
+    let (dir, state) = temp_state();
+    create_library_in(dir.path(), &state);
+    let sample_path = dir.path().join("scan.txt");
+    fs::write(&sample_path, "扫描附件").expect("写入附件样本失败");
+    let sample_text = sample_path.to_string_lossy().into_owned();
+    let (book_id, doc_root, doc_nested, doc_month, other_book_doc, asset_hash) = state
+        .with_session(|session| {
+            let book = book_service::create_book(session, "扫描书")?;
+            let other_book = book_service::create_book(session, "其他书")?;
+            let year = directory_service::create_directory(session, &book.id, None, "2026年", None)?;
+            let month = directory_service::create_directory(
+                session,
+                &book.id,
+                Some(year.id.clone()),
+                "01月",
+                None,
+            )?;
+            // 根级文档位于年份目录之前
+            let doc_root = document_service::create_document(session, &book.id, None, "根文档")?;
+            let doc_nested = document_service::create_document(
+                session,
+                &book.id,
+                Some(month.id.clone()),
+                "月内文档",
+            )?;
+            let doc_month = document_service::create_document(
+                session,
+                &book.id,
+                Some(year.id.clone()),
+                "年内文档",
+            )?;
+            let other_book_doc = document_service::create_document(
+                session,
+                &other_book.id,
+                None,
+                "他书文档",
+            )?;
+            let asset = asset_service::import_asset(session, &sample_text)?;
+            Ok((
+                book.id,
+                doc_root.id,
+                doc_nested.id,
+                doc_month.id,
+                other_book_doc.id,
+                asset.hash,
+            ))
+        })
+        .expect("准备数据失败");
+
+    // 首次自动扫描按混合树顺序生成文档链项
+    let scanned = state
+        .with_session(|session| file_chain_service::scan_book_documents(session, &book_id, None))
+        .expect("自动扫描失败");
+    let scanned_ids: Vec<&str> = scanned
+        .items
+        .iter()
+        .filter_map(|item| item.document_id.as_deref())
+        .collect();
+    assert_eq!(scanned.items.len(), 3);
+    assert!(scanned_ids.contains(&doc_root.as_str()));
+    assert!(scanned_ids.contains(&doc_nested.as_str()));
+    assert!(scanned_ids.contains(&doc_month.as_str()));
+    assert!(!scanned_ids.contains(&other_book_doc.as_str()));
+
+    // 再次扫描不重复追加
+    let again = state
+        .with_session(|session| {
+            file_chain_service::scan_book_documents(session, &book_id, Some("append"))
+        })
+        .expect("重复扫描失败");
+    assert_eq!(again.items.len(), 3);
+    assert_eq!(again.items, scanned.items);
+
+    // 添加附件链项后使用重建模式：附件保留并重建全部文档项
+    let with_attachment = state
+        .with_session(|session| {
+            file_chain_service::add_attachment_item(session, &book_id, &asset_hash, None)
+        })
+        .expect("添加附件链项失败");
+    assert_eq!(with_attachment.items.len(), 4);
+    let rebuilt = state
+        .with_session(|session| {
+            file_chain_service::scan_book_documents(session, &book_id, Some("rebuild"))
+        })
+        .expect("重建扫描失败");
+    let attachment_count = rebuilt
+        .items
+        .iter()
+        .filter(|item| item.kind == "attachment")
+        .count();
+    let document_count = rebuilt
+        .items
+        .iter()
+        .filter(|item| item.kind == "document")
+        .count();
+    assert_eq!(attachment_count, 1);
+    assert_eq!(document_count, 3);
+
+    // 非法模式应拒绝
+    assert_error_code(
+        state.with_session(|session| {
+            file_chain_service::scan_book_documents(session, &book_id, Some("unknown"))
+        }),
+        "validation",
+    );
+}
+
+#[test]
+fn default_shelf_can_be_renamed() {
+    let (dir, state) = temp_state();
+    create_library_in(dir.path(), &state);
+    let default_shelf = state
+        .with_session(shelf_service::list_shelves)
+        .expect("列出书架失败")
+        .into_iter()
+        .next()
+        .expect("新库应包含默认书架");
+    let renamed = state
+        .with_session(|session| {
+            shelf_service::update_shelf(session, &default_shelf.id, Some("我的默认书架".to_string()))
+        })
+        .expect("重命名默认书架失败");
+    assert_eq!(renamed.id, default_shelf.id);
+    assert_eq!(renamed.name, "我的默认书架");
+    let shelves = state
+        .with_session(shelf_service::list_shelves)
+        .expect("列出书架失败");
+    assert_eq!(shelves[0].name, "我的默认书架");
+    // 空名称应校验失败
+    assert_error_code(
+        state.with_session(|session| {
+            shelf_service::update_shelf(session, &default_shelf.id, Some("   ".to_string()))
+        }),
+        "validation",
+    );
+}
+
+#[test]
+fn shortcut_words_crud_validation_and_persistence() {
+    let dir = tempfile::tempdir().expect("创建临时目录失败");
+    let state = crate::services::library_service::AppState::new(dir.path().join("recent.json"));
+    let initial = shortcut_service::list_shortcut_words(&state).expect("读取快捷词失败");
+    assert!(initial.is_empty());
+
+    // 创建快捷词并支持多行内容
+    let created = shortcut_service::create_shortcut_word(
+        &state,
+        " ;sig ",
+        "此致\r\n敬礼",
+        Some(" 署名 "),
+    )
+    .expect("创建快捷词失败");
+    assert_eq!(created.trigger, ";sig");
+    assert_eq!(created.content, "此致\n敬礼");
+    assert_eq!(created.description, "署名");
+    let listed = shortcut_service::list_shortcut_words(&state).expect("读取快捷词失败");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, created.id);
+
+    // 重复触发词（忽略大小写）与非法输入应拒绝
+    assert_error_code(
+        shortcut_service::create_shortcut_word(&state, ";SIG", "另一段内容", None),
+        "conflict",
+    );
+    assert_error_code(
+        shortcut_service::create_shortcut_word(&state, "   ", "内容", None),
+        "validation",
+    );
+    assert_error_code(
+        shortcut_service::create_shortcut_word(&state, "包含 空格", "内容", None),
+        "validation",
+    );
+    assert_error_code(
+        shortcut_service::create_shortcut_word(&state, ";empty", "   ", None),
+        "validation",
+    );
+
+    // 更新触发词与内容
+    let second = shortcut_service::create_shortcut_word(&state, ";todo", "待办：", None)
+        .expect("创建第二个快捷词失败");
+    let updated = shortcut_service::update_shortcut_word(
+        &state,
+        &second.id,
+        Some(";task"),
+        Some("任务：{内容}"),
+        Some("任务模板"),
+    )
+    .expect("更新快捷词失败");
+    assert_eq!(updated.trigger, ";task");
+    assert_eq!(updated.content, "任务：{内容}");
+    // 更新为已存在触发词应冲突
+    assert_error_code(
+        shortcut_service::update_shortcut_word(&state, &second.id, Some(";sig"), None, None),
+        "conflict",
+    );
+
+    // 删除快捷词并确认持久化
+    shortcut_service::delete_shortcut_word(&state, &created.id).expect("删除快捷词失败");
+    let remaining = shortcut_service::list_shortcut_words(&state).expect("读取快捷词失败");
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, second.id);
+    assert_error_code(
+        shortcut_service::delete_shortcut_word(&state, &created.id),
+        "not_found",
+    );
 }

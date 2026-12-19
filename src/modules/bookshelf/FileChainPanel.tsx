@@ -8,6 +8,7 @@ import {
   file_chain_add_document,
   file_chain_move_item,
   file_chain_remove_item,
+  file_chain_scan,
 } from "../../shared/ipc/file_chain";
 import { document_load } from "../../shared/ipc/document";
 import type { AssetMeta, DocumentSummary, FileChain } from "../../shared/ipc/types";
@@ -43,6 +44,8 @@ export default function FileChainPanel({
   // 操作状态与错误
   const [busy, set_busy] = useState(false);
   const [error, set_error] = useState<string | null>(null);
+  // 自动扫描结果提示
+  const [scan_hint, set_scan_hint] = useState<string | null>(null);
 
   // 切换书籍或文档列表变化时刷新书内附件并校正选择
   useEffect(() => {
@@ -159,6 +162,27 @@ export default function FileChainPanel({
     }
   }
 
+  // 自动扫描书籍内全部文档并建立文件链
+  async function handle_scan(mode: "append" | "rebuild") {
+    if (mode === "rebuild" && !window.confirm("重建文档链将按目录顺序重排全部文档链项（附件链项保留），继续？"))
+      return;
+    set_busy(true);
+    set_error(null);
+    try {
+      const before_count = chain?.items.length ?? 0;
+      const updated = await file_chain_scan(book_id, mode);
+      on_chain_update(updated);
+      if (mode === "rebuild")
+        set_scan_hint(`已按目录顺序重建文档链，共 ${updated.items.length} 项`);
+      else
+        set_scan_hint(`扫描完成，新增 ${Math.max(0, updated.items.length - before_count)} 项，当前共 ${updated.items.length} 项`);
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    } finally {
+      set_busy(false);
+    }
+  }
+
   // 调整链项顺序（delta 为 -1 上移，1 下移）
   async function handle_move(item_id: string, index: number, delta: number) {
     const target = index + delta;
@@ -195,6 +219,27 @@ export default function FileChainPanel({
   return (
     <div className="chain-panel">
       {error && <p className="chain-error">{error}</p>}
+      <div className="chain-scan-section">
+        <button
+          type="button"
+          className="button-secondary chain-scan-button"
+          onClick={() => void handle_scan("append")}
+          disabled={busy || documents.length === 0}
+          title="扫描书籍内全部文档，保留现有链项并按目录顺序追加尚未收录的文档"
+        >
+          {busy ? "处理中…" : "自动扫描书籍文档"}
+        </button>
+        <button
+          type="button"
+          className="text-button chain-rebuild-button"
+          onClick={() => void handle_scan("rebuild")}
+          disabled={busy || documents.length === 0}
+          title="按目录顺序重建全部文档链项（保留附件链项）"
+        >
+          重建文档链
+        </button>
+        {scan_hint && <p className="chain-scan-hint">{scan_hint}</p>}
+      </div>
       <div className="chain-list">
         {items.length === 0 ? (
           <p className="muted-text">

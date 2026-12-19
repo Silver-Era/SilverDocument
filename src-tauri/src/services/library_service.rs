@@ -118,6 +118,15 @@ impl AppState {
         &self.inner.recent_file
     }
 
+    // 获取应用级快捷词配置文件路径（与最近记录同目录）
+    pub fn shortcut_words_file(&self) -> PathBuf {
+        self.inner
+            .recent_file
+            .parent()
+            .map(|parent| parent.join("shortcut_words.json"))
+            .unwrap_or_else(|| PathBuf::from("shortcut_words.json"))
+    }
+
     // 在当前会话上执行操作，未打开文档库时返回冲突错误
     pub fn with_session<T>(
         &self,

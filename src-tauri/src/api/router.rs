@@ -3,6 +3,7 @@ use crate::services::library_service::AppState;
 use crate::services::{
     asset_service, book_service, bookmark_service, directory_service, document_service,
     file_chain_service, library_service, note_service, search_service, shelf_service,
+    shortcut_service,
 };
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -417,6 +418,22 @@ pub fn dispatch(
             },
             Err(err) => err,
         },
+        ("POST", ["books", book_id, "file-chain", "scan"]) => {
+            let mode_result = if body.is_empty() || body.iter().all(|byte| byte.is_ascii_whitespace()) {
+                Ok(None)
+            } else {
+                match body_object(body) {
+                    Ok(map) => optional_str(&map, "mode"),
+                    Err(err) => Err(err),
+                }
+            };
+            match mode_result {
+                Ok(mode) => service_result(state.with_session(|session| {
+                    file_chain_service::scan_book_documents(session, book_id, mode.as_deref())
+                })),
+                Err(err) => err,
+            }
+        }
         ("DELETE", ["books", book_id, "file-chain", "items", item_id]) => service_result(
             state.with_session(|session| {
                 file_chain_service::remove_item(session, book_id, item_id)
@@ -560,6 +577,49 @@ pub fn dispatch(
             state
                 .with_session(|session| document_service::delete_document(session, id))
                 .map(|_| Value::Null),
+        ),
+
+        // 应用级快捷词
+        ("GET", ["shortcut-words"]) => service_result(
+            shortcut_service::list_shortcut_words(state),
+        ),
+        ("POST", ["shortcut-words"]) => match body_object(body) {
+            Ok(map) => {
+                let response: Result<ApiResponse, ApiResponse> = (|| {
+                    let trigger = required_str(&map, "trigger")?;
+                    let content = required_str(&map, "content")?;
+                    let description = optional_str(&map, "description")?;
+                    Ok(service_result(shortcut_service::create_shortcut_word(
+                        state,
+                        &trigger,
+                        &content,
+                        description.as_deref(),
+                    )))
+                })();
+                response.unwrap_or_else(|err| err)
+            }
+            Err(err) => err,
+        },
+        ("PATCH" | "PUT", ["shortcut-words", id]) => match body_object(body) {
+            Ok(map) => {
+                let response: Result<ApiResponse, ApiResponse> = (|| {
+                    let trigger = optional_str(&map, "trigger")?;
+                    let content = optional_str(&map, "content")?;
+                    let description = optional_str(&map, "description")?;
+                    Ok(service_result(shortcut_service::update_shortcut_word(
+                        state,
+                        id,
+                        trigger.as_deref(),
+                        content.as_deref(),
+                        description.as_deref(),
+                    )))
+                })();
+                response.unwrap_or_else(|err| err)
+            }
+            Err(err) => err,
+        },
+        ("DELETE", ["shortcut-words", id]) => service_result(
+            shortcut_service::delete_shortcut_word(state, id).map(|_| Value::Null),
         ),
 
         // 小记

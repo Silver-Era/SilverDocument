@@ -293,6 +293,18 @@ impl Bookmark {
     }
 }
 
+// 应用级快捷词定义（触发词替换为预定义内容）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShortcutWord {
+    pub schema_version: u32,
+    pub id: String,
+    pub trigger: String,
+    pub content: String,
+    pub description: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 // 书籍级文件链（有序链项集合）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FileChain {

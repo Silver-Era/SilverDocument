@@ -37,6 +37,18 @@ pub fn file_chain_add_attachment(
     })
 }
 
+// 自动扫描书籍内全部文档并建立文件链
+#[tauri::command(rename_all = "snake_case")]
+pub fn file_chain_scan(
+    state: State<'_, AppState>,
+    book_id: String,
+    mode: Option<String>,
+) -> Result<FileChain, AppError> {
+    state.with_session(|session| {
+        file_chain_service::scan_book_documents(session, &book_id, mode.as_deref())
+    })
+}
+
 // 移除文件链链项
 #[tauri::command(rename_all = "snake_case")]
 pub fn file_chain_remove_item(

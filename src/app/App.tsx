@@ -6,6 +6,7 @@ import LibraryGate from "../modules/library/LibraryGate";
 import BookshelfView from "../modules/bookshelf/BookshelfView";
 import NotesView from "../modules/notes/NotesView";
 import SearchView from "../modules/search/SearchView";
+import ShortcutWordsPanel from "../modules/settings/ShortcutWordsPanel";
 import type { SearchRecord } from "../shared/ipc/types";
 import "./App.css";
 
@@ -224,9 +225,10 @@ function App() {
                 ))}
               </dl>
               <p className="muted-text">
-                编辑器支持工具栏操作与上述快捷键；自定义词汇快捷方式将在后续按需求细化。
+                编辑器支持工具栏操作与上述快捷键；工具栏可折叠并记住折叠偏好。
               </p>
             </div>
+            <ShortcutWordsPanel />
           </section>
         )}
       </main>
