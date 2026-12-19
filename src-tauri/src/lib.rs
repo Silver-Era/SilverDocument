@@ -4,6 +4,7 @@ pub mod infra;
 pub mod services;
 pub mod storage;
 
+use crate::infra::error::AppError;
 use services::library_service::AppState;
 use tauri::Manager;
 
@@ -11,6 +12,36 @@ use tauri::Manager;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .register_uri_scheme_protocol("silverasset", |ctx, request| {
+            use tauri::http::{header, Response, StatusCode};
+            // 解析请求路径中的附件哈希
+            let path = request.uri().path().trim_start_matches('/');
+            let hash = path.split('/').next().unwrap_or_default();
+            let state = ctx.app_handle().state::<AppState>();
+            let loaded = state.with_session(|session| {
+                let meta = session.store.load_asset_meta(hash)?;
+                let blob_path = session.store.paths().asset_blob_file(hash, &meta.ext)?;
+                let bytes = std::fs::read(&blob_path).map_err(|err| AppError::io(&blob_path, err))?;
+                Ok((meta, bytes))
+            });
+            match loaded {
+                Ok((meta, bytes)) => Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, meta.mime)
+                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                    .body(bytes)
+                    .unwrap_or_else(|_| {
+                        Response::builder()
+                            .status(StatusCode::INTERNAL_SERVER_ERROR)
+                            .body(Vec::new())
+                            .expect("构造错误响应失败")
+                    }),
+                Err(_) => Response::builder()
+                    .status(StatusCode::NOT_FOUND)
+                    .body(Vec::new())
+                    .expect("构造未找到响应失败"),
+            }
+        })
         .setup(|app| {
             // 最近文档库记录保存在应用配置目录
             let config_dir = app.path().app_config_dir()?;

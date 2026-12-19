@@ -1,6 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { JSONContent } from "@tiptap/core";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { asset_import } from "../../shared/ipc/asset";
+import { parse_app_error } from "../../shared/ipc/error";
 import type { ProseMirrorDoc } from "../../shared/ipc/types";
 import { EDITOR_EXTENSIONS } from "./extensions";
 import "./RichTextEditor.css";
@@ -39,6 +42,10 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
   // 使用 ref 持有最新回调，避免编辑器重复创建
   const on_change_ref = useRef(on_change);
   on_change_ref.current = on_change;
+  // 附件导入中标记
+  const [attaching, set_attaching] = useState(false);
+  // 附件导入错误
+  const [attach_error, set_attach_error] = useState<string | null>(null);
 
   const editor = useEditor(
     {
@@ -67,6 +74,43 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
 
   if (!editor)
     return <div className="editor-loading">编辑器准备中…</div>;
+
+  // 选择本地文件并导入为附件节点
+  async function handle_attach() {
+    if (!editor || attaching)
+      return;
+    set_attach_error(null);
+    try {
+      const selected = await open({ multiple: true, title: "选择要插入的附件文件" });
+      // 规范化对话框返回值为路径数组
+      const paths: string[] =
+        typeof selected === "string"
+          ? [selected]
+          : Array.isArray(selected)
+            ? selected.filter((item): item is string => typeof item === "string")
+            : [];
+      if (paths.length === 0)
+        return;
+      set_attaching(true);
+      const assets = await asset_import(paths);
+      // 插入附件节点（仅存哈希与显示属性，二进制由文档库附件目录托管）
+      const nodes = assets.map((asset) => ({
+        type: "attachment",
+        attrs: {
+          hash: asset.hash,
+          name: asset.original_name,
+          mime: asset.mime,
+          size: asset.size,
+          ext: asset.ext,
+        },
+      }));
+      editor.chain().focus().insertContent(nodes).run();
+    } catch (err) {
+      set_attach_error(parse_app_error(err).message);
+    } finally {
+      set_attaching(false);
+    }
+  }
 
   // 插入或编辑链接
   function handle_link() {
@@ -210,7 +254,16 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
             on_click={() => editor.chain().focus().setHorizontalRule().run()}
           />
         </div>
+        <div className="toolbar-group">
+          <ToolbarButton
+            editor={editor}
+            label={attaching ? "导入中…" : "插入附件"}
+            title="从本地选择源码/音频/视频等文件，拷贝入库并插入文档"
+            on_click={() => void handle_attach()}
+          />
+        </div>
       </div>
+      {attach_error && <p className="editor-error">附件导入失败：{attach_error}</p>}
       <EditorContent editor={editor} className="editor-content-host" />
     </div>
   );
