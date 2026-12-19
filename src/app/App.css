@@ -146,9 +146,38 @@
 }
 
 .settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
   flex: 1;
   min-height: 0;
   overflow: auto;
+  padding-bottom: 12px;
+}
+
+.shortcut-list {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+
+.shortcut-row {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+}
+
+.shortcut-row dt {
+  color: var(--color-accent);
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 12px;
+}
+
+.shortcut-row dd {
+  margin: 0;
+  color: var(--color-ink-soft);
+  font-size: 13px;
 }
 
 .panel-card {

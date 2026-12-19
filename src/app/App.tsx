@@ -26,6 +26,22 @@ const NAV_ITEMS: { id: NavSection; label: string; hint: string }[] = [
   { id: "settings", label: "设置", hint: "文档库信息与偏好" },
 ];
 
+// 编辑器常用快捷键说明
+const EDITOR_SHORTCUTS: { keys: string; action: string }[] = [
+  { keys: "Ctrl + B", action: "加粗" },
+  { keys: "Ctrl + I", action: "斜体" },
+  { keys: "Ctrl + U", action: "下划线" },
+  { keys: "Ctrl + Shift + S", action: "删除线" },
+  { keys: "Ctrl + Shift + H", action: "文本高亮" },
+  { keys: "Ctrl + E", action: "行内代码" },
+  { keys: "Ctrl + Alt + 1 / 2 / 3", action: "一级 / 二级 / 三级标题" },
+  { keys: "Ctrl + Shift + 7 / 8", action: "有序 / 无序列表" },
+  { keys: "Ctrl + Shift + B", action: "引用" },
+  { keys: "Ctrl + Alt + C", action: "代码块" },
+  { keys: "Ctrl + Z / Ctrl + Shift + Z", action: "撤销 / 重做" },
+  { keys: "Ctrl + S", action: "立即保存当前文档或小记" },
+];
+
 // 分区标题
 const SECTION_TITLES: Record<NavSection, { title: string; subtitle: string }> = {
   bookshelf: { title: "书架", subtitle: "总入口 · 书籍支持无限嵌套" },
@@ -186,6 +202,20 @@ function App() {
               <button type="button" className="button-secondary" onClick={handleCloseLibrary}>
                 关闭当前文档库
               </button>
+            </div>
+            <div className="panel-card">
+              <h2>编辑快捷键</h2>
+              <dl className="shortcut-list">
+                {EDITOR_SHORTCUTS.map((item) => (
+                  <div className="shortcut-row" key={item.keys}>
+                    <dt>{item.keys}</dt>
+                    <dd>{item.action}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="muted-text">
+                编辑器支持工具栏操作与上述快捷键；自定义词汇快捷方式将在后续按需求细化。
+              </p>
             </div>
           </section>
         )}
