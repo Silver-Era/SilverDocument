@@ -1,0 +1,272 @@
+.bookshelf-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 12px;
+}
+
+.bookshelf-layout {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  gap: 20px;
+}
+
+.book-tree-panel,
+.book-content-panel {
+  min-height: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.book-tree-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  overflow: hidden;
+}
+
+.panel-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.panel-heading h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.create-row {
+  display: flex;
+  gap: 8px;
+}
+
+.create-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  outline: none;
+}
+
+.create-row input:focus {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
+}
+
+.book-tree {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.book-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  user-select: none;
+}
+
+.book-row:hover {
+  background: var(--color-paper);
+}
+
+.book-row-active {
+  background: var(--color-accent-soft);
+}
+
+.book-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.book-meta {
+  color: var(--color-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.icon-button {
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.icon-button:hover {
+  border-color: var(--color-border);
+  background: #fff;
+  color: var(--color-danger);
+}
+
+.book-content-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 22px;
+  overflow: hidden;
+}
+
+.book-header h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.book-header p {
+  margin: 4px 0 0;
+  color: var(--color-muted);
+  font-size: 13px;
+}
+
+.book-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.book-actions .create-row {
+  flex: 1;
+  min-width: 240px;
+}
+
+.book-split {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  gap: 16px;
+}
+
+.doc-list-panel,
+.doc-editor-panel {
+  min-height: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  overflow: auto;
+}
+
+.doc-list-panel {
+  background: #fbfaf7;
+}
+
+.doc-list-panel h3 {
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+
+.doc-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.doc-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.doc-row:hover {
+  background: #fff;
+}
+
+.doc-row-active {
+  background: var(--color-accent-soft);
+}
+
+.doc-row-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.doc-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.doc-time {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.doc-editor-panel {
+  background: #fff;
+}
+
+.editor-placeholder,
+.empty-hint {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  min-height: 220px;
+  text-align: center;
+  color: var(--color-muted);
+}
+
+.editor-placeholder h3,
+.empty-hint h3 {
+  margin: 0 0 8px;
+  color: var(--color-ink-soft);
+  font-size: 17px;
+}
+
+.empty-hint p,
+.editor-placeholder p {
+  margin: 0;
+  max-width: 420px;
+}
+
+.muted-text {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 13px;
+}
+
+.view-error {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: #fbeaea;
+  color: #a54545;
+  font-size: 13px;
+}
+
+@media (max-width: 1100px) {
+  .bookshelf-layout {
+    grid-template-columns: 230px minmax(0, 1fr);
+  }
+
+  .book-split {
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
+}

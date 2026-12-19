@@ -1,6 +1,6 @@
 use crate::domain::model::Document;
 use crate::infra::error::AppError;
-use crate::services::document_service;
+use crate::services::document_service::{self, DocumentSummary};
 use crate::services::library_service::AppState;
 use serde_json::Value;
 use tauri::State;
@@ -16,6 +16,15 @@ pub fn document_create(
     state.with_session(|session| {
         document_service::create_document(session, &book_id, parent_node_id, &title)
     })
+}
+
+// 获取指定书籍下的文档摘要列表
+#[tauri::command(rename_all = "snake_case")]
+pub fn document_list(
+    state: State<'_, AppState>,
+    book_id: String,
+) -> Result<Vec<DocumentSummary>, AppError> {
+    state.with_session(|session| document_service::list_documents(session, &book_id))
 }
 
 // 按 ID 加载文档

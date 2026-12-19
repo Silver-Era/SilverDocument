@@ -3,7 +3,18 @@ use crate::domain::validation::{normalize_optional_title, validate_document_cont
 use crate::infra::error::AppError;
 use crate::infra::time::now_iso8601;
 use crate::services::library_service::LibrarySession;
+use serde::Serialize;
 use serde_json::Value;
+
+// 文档列表摘要
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DocumentSummary {
+    pub id: String,
+    pub book_id: String,
+    pub title: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
 
 // 在指定书籍下创建文档
 pub fn create_document(
@@ -18,6 +29,26 @@ pub fn create_document(
     session.store.save_document(&document)?;
     session.index.upsert_document(&document)?;
     Ok(document)
+}
+
+// 获取指定书籍下的文档摘要列表
+pub fn list_documents(
+    session: &mut LibrarySession,
+    book_id: &str,
+) -> Result<Vec<DocumentSummary>, AppError> {
+    // 所属书籍必须存在
+    session.store.load_book(book_id)?;
+    let documents = session.store.list_documents(book_id)?;
+    Ok(documents
+        .into_iter()
+        .map(|document| DocumentSummary {
+            id: document.id,
+            book_id: document.book_id,
+            title: document.title,
+            created_at: document.created_at,
+            updated_at: document.updated_at,
+        })
+        .collect())
 }
 
 // 按 ID 加载文档

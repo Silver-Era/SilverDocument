@@ -1,0 +1,106 @@
+// 后端实体与 IPC 响应类型（与 Rust snake_case 序列化字段一致）
+
+// ProseMirror / TipTap 文档 JSON
+export interface ProseMirrorDoc {
+  type: "doc";
+  content?: unknown[];
+  [key: string]: unknown;
+}
+
+// 文档库元数据
+export interface Library {
+  schema_version: number;
+  id: string;
+  name: string;
+  created_at: string;
+  updated_at: string;
+  app_version: string;
+}
+
+// 当前文档库信息
+export interface LibraryInfo {
+  root: string;
+  library: Library;
+}
+
+// 最近打开的文档库条目
+export interface RecentEntry {
+  root: string;
+  name: string;
+  opened_at: string;
+}
+
+// 书籍元数据
+export interface Book {
+  schema_version: number;
+  id: string;
+  parent_id: string | null;
+  name: string;
+  sort_order: number;
+  description: string;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+// 书籍树节点
+export interface BookTreeNode extends Book {
+  children: BookTreeNode[];
+}
+
+// 文档
+export interface DocumentRecord {
+  schema_version: number;
+  id: string;
+  book_id: string;
+  parent_node_id: string | null;
+  title: string;
+  content: ProseMirrorDoc;
+  created_at: string;
+  updated_at: string;
+}
+
+// 文档列表摘要
+export interface DocumentSummary {
+  id: string;
+  book_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+// 小记
+export interface NoteRecord {
+  schema_version: number;
+  id: string;
+  title: string;
+  content: ProseMirrorDoc;
+  tags: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+// 小记摘要
+export interface NoteSummary {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+// 附件元数据
+export interface AssetMeta {
+  schema_version: number;
+  hash: string;
+  size: number;
+  mime: string;
+  original_name: string;
+  ext: string;
+  created_at: string;
+}
+
+// 统一接口错误
+export interface AppErrorPayload {
+  code: string;
+  message: string;
+}

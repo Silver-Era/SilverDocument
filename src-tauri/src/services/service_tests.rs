@@ -284,6 +284,12 @@ fn document_lifecycle_syncs_index_and_files() {
         })
         .expect("读取索引失败");
     assert_eq!(indexed, (1, Some(book.id.clone())));
+    let summaries = state
+        .with_session(|session| document_service::list_documents(session, &book.id))
+        .expect("列出文档失败");
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0].title, "定稿");
+    assert_eq!(summaries[0].book_id, book.id);
 
     state
         .with_session(|session| document_service::delete_document(session, &document.id))

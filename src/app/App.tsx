@@ -1,73 +1,86 @@
 import { useEffect, useState } from "react";
-import { system_ping, type PingResponse } from "../shared/ipc/system";
+import { parse_app_error } from "../shared/ipc/error";
+import { library_close, library_current } from "../shared/ipc/library";
+import type { LibraryInfo } from "../shared/ipc/types";
+import LibraryGate from "../modules/library/LibraryGate";
+import BookshelfView from "../modules/bookshelf/BookshelfView";
+import NotesView from "../modules/notes/NotesView";
 import "./App.css";
 
 // 全局导航分区
 type NavSection = "bookshelf" | "notes" | "settings";
 
-// 桌面核心连通状态
-type CoreState =
-  | { status: "checking" }
-  | { status: "connected"; info: PingResponse }
-  | { status: "disconnected" };
-
 // 导航项配置
 const NAV_ITEMS: { id: NavSection; label: string; hint: string }[] = [
-  { id: "bookshelf", label: "书架", hint: "书籍归集与阅读入口" },
+  { id: "bookshelf", label: "书架", hint: "书籍与文档入口" },
   { id: "notes", label: "小记", hint: "独立于书架的随手记录" },
-  { id: "settings", label: "设置", hint: "文档库与编辑器偏好" },
+  { id: "settings", label: "设置", hint: "文档库信息与偏好" },
 ];
 
-// 分区标题与说明
-const SECTION_COPY: Record<NavSection, { title: string; subtitle: string; emptyTitle: string; emptyText: string }> = {
-  bookshelf: {
-    title: "书架",
-    subtitle: "总入口 · 书籍归集于此",
-    emptyTitle: "书架尚未就绪",
-    emptyText: "文档库创建、书籍无限嵌套层级与文档编辑将在后续迭代中依次开放。",
-  },
-  notes: {
-    title: "小记",
-    subtitle: "独立于书架的随手记录",
-    emptyTitle: "还没有小记",
-    emptyText: "小记列表与富文本编辑将在后续迭代中开放。",
-  },
-  settings: {
-    title: "设置",
-    subtitle: "本地文档库与应用偏好",
-    emptyTitle: "设置项尚未开放",
-    emptyText: "文档库路径、编辑器偏好与快捷键设置将在后续迭代中开放。",
-  },
+// 分区标题
+const SECTION_TITLES: Record<NavSection, { title: string; subtitle: string }> = {
+  bookshelf: { title: "书架", subtitle: "总入口 · 书籍支持无限嵌套" },
+  notes: { title: "小记", subtitle: "独立于书架的随手记录" },
+  settings: { title: "设置", subtitle: "本地文档库与应用偏好" },
 };
 
 function App() {
+  // 是否仍在读取初始状态
+  const [booting, setBooting] = useState(true);
+  // 当前打开的文档库
+  const [libraryInfo, setLibraryInfo] = useState<LibraryInfo | null>(null);
   // 当前导航分区
   const [activeSection, setActiveSection] = useState<NavSection>("bookshelf");
-  // 桌面核心连通状态
-  const [coreState, setCoreState] = useState<CoreState>({ status: "checking" });
+  // 设置页操作错误
+  const [settingsError, setSettingsError] = useState<string | null>(null);
 
   useEffect(() => {
-    // 标记组件是否仍挂载，避免异步回调写入已卸载组件
+    // 标记组件是否仍挂载
     let cancelled = false;
-
-    // 探测 Rust 桌面核心连通性
-    system_ping()
+    library_current()
       .then((info) => {
         if (!cancelled)
-          setCoreState({ status: "connected", info });
+          setLibraryInfo(info);
       })
       .catch(() => {
         if (!cancelled)
-          setCoreState({ status: "disconnected" });
+          setLibraryInfo(null);
+      })
+      .finally(() => {
+        if (!cancelled)
+          setBooting(false);
       });
-
     return () => {
       cancelled = true;
     };
   }, []);
 
+  // 创建或打开文档库后的回调
+  function handleOpened(info: LibraryInfo) {
+    setLibraryInfo(info);
+    setActiveSection("bookshelf");
+    setSettingsError(null);
+  }
+
+  // 关闭当前文档库回到入口页
+  async function handleCloseLibrary() {
+    try {
+      await library_close();
+      setLibraryInfo(null);
+      setSettingsError(null);
+    } catch (error) {
+      setSettingsError(parse_app_error(error).message);
+    }
+  }
+
+  if (booting)
+    return <div className="boot-screen">正在启动白银纪事…</div>;
+
+  if (!libraryInfo)
+    return <LibraryGate onOpened={handleOpened} />;
+
   // 当前分区文案
-  const copy = SECTION_COPY[activeSection];
+  const copy = SECTION_TITLES[activeSection];
 
   return (
     <div className="app-shell">
@@ -76,7 +89,7 @@ function App() {
           <span className="brand-mark">白</span>
           <div>
             <div className="brand-title">白银纪事</div>
-            <div className="brand-subtitle">本地富文本文档</div>
+            <div className="brand-subtitle">{libraryInfo.library.name}</div>
           </div>
         </div>
 
@@ -94,15 +107,9 @@ function App() {
           ))}
         </nav>
 
-        <div className="core-status" data-status={coreState.status}>
+        <div className="core-status" data-status="connected">
           <span className="status-dot" aria-hidden="true" />
-          {coreState.status === "checking" && <span>正在连接桌面核心…</span>}
-          {coreState.status === "connected" && (
-            <span>
-              {coreState.info.appName} · v{coreState.info.version}
-            </span>
-          )}
-          {coreState.status === "disconnected" && <span>桌面核心未连接</span>}
+          <span>本地文档库已打开</span>
         </div>
       </aside>
 
@@ -114,12 +121,29 @@ function App() {
           </div>
         </header>
 
-        <section className="empty-state">
-          <div className="empty-card">
-            <h2>{copy.emptyTitle}</h2>
-            <p>{copy.emptyText}</p>
-          </div>
-        </section>
+        {activeSection === "bookshelf" && <BookshelfView />}
+        {activeSection === "notes" && <NotesView />}
+        {activeSection === "settings" && (
+          <section className="settings-panel">
+            <div className="panel-card">
+              <h2>当前文档库</h2>
+              <dl className="info-list">
+                <dt>名称</dt>
+                <dd>{libraryInfo.library.name}</dd>
+                <dt>本地路径</dt>
+                <dd className="mono">{libraryInfo.root}</dd>
+                <dt>文档库 ID</dt>
+                <dd className="mono">{libraryInfo.library.id}</dd>
+                <dt>数据结构版本</dt>
+                <dd>{libraryInfo.library.schema_version}</dd>
+              </dl>
+              {settingsError && <p className="error-text">{settingsError}</p>}
+              <button type="button" className="button-secondary" onClick={handleCloseLibrary}>
+                关闭当前文档库
+              </button>
+            </div>
+          </section>
+        )}
       </main>
     </div>
   );

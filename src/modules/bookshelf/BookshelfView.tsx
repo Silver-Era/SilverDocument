@@ -1,0 +1,409 @@
+import { useEffect, useState } from "react";
+import { book_create, book_delete, book_tree } from "../../shared/ipc/book";
+import { document_create, document_delete, document_list } from "../../shared/ipc/document";
+import { parse_app_error } from "../../shared/ipc/error";
+import type { BookTreeNode, DocumentSummary } from "../../shared/ipc/types";
+import "./BookshelfView.css";
+
+// 将 ISO 时间裁剪为便于阅读的日期时间
+function format_time(value: string): string {
+  return value.replace("T", " ").slice(0, 16);
+}
+
+// 在书籍树中查找指定节点
+function find_node(nodes: BookTreeNode[], id: string): BookTreeNode | null {
+  for (const node of nodes) {
+    if (node.id === id)
+      return node;
+    const child = find_node(node.children, id);
+    if (child)
+      return child;
+  }
+  return null;
+}
+
+interface BookTreeItemProps {
+  node: BookTreeNode;
+  depth: number;
+  selected_id: string | null;
+  on_select: (id: string) => void;
+  on_delete: (id: string) => void;
+}
+
+// 递归书籍树节点
+function BookTreeItem({ node, depth, selected_id, on_select, on_delete }: BookTreeItemProps) {
+  return (
+    <div className="book-node">
+      <div
+        className={node.id === selected_id ? "book-row book-row-active" : "book-row"}
+        style={{ paddingLeft: 12 + depth * 16 }}
+        onClick={() => on_select(node.id)}
+      >
+        <span className="book-name">{node.name}</span>
+        {node.children.length > 0 && <span className="book-meta">{node.children.length} 子集</span>}
+        <button
+          type="button"
+          className="icon-button"
+          onClick={(event) => {
+            event.stopPropagation();
+            on_delete(node.id);
+          }}
+        >
+          删除
+        </button>
+      </div>
+      {node.children.map((child) => (
+        <BookTreeItem
+          key={child.id}
+          node={child}
+          depth={depth + 1}
+          selected_id={selected_id}
+          on_select={on_select}
+          on_delete={on_delete}
+        />
+      ))}
+    </div>
+  );
+}
+
+// 书架视图：书籍树、子书籍、文档列表
+export default function BookshelfView() {
+  // 书籍树
+  const [tree, set_tree] = useState<BookTreeNode[]>([]);
+  // 当前选中书籍 ID
+  const [selected_book_id, set_selected_book_id] = useState<string | null>(null);
+  // 当前书籍下的文档摘要列表
+  const [documents, set_documents] = useState<DocumentSummary[]>([]);
+  // 当前选中文档 ID
+  const [selected_doc_id, set_selected_doc_id] = useState<string | null>(null);
+  // 新建根书籍名称
+  const [new_root_name, set_new_root_name] = useState("");
+  // 新建子书籍名称
+  const [new_child_name, set_new_child_name] = useState("");
+  // 新建文档标题
+  const [new_doc_title, set_new_doc_title] = useState("");
+  // 操作进行中标记
+  const [busy, set_busy] = useState(false);
+  // 错误提示
+  const [error, set_error] = useState<string | null>(null);
+
+  // 加载书籍树
+  async function load_tree() {
+    try {
+      const roots = await book_tree();
+      set_tree(roots);
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    }
+  }
+
+  // 加载指定书籍的文档列表
+  async function load_documents(book_id: string) {
+    try {
+      const list = await document_list(book_id);
+      set_documents(list);
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    }
+  }
+
+  useEffect(() => {
+    void load_tree();
+  }, []);
+
+  useEffect(() => {
+    // 树刷新后若选中书籍已不存在则清理选择
+    if (selected_book_id && !find_node(tree, selected_book_id)) {
+      set_selected_book_id(null);
+      set_documents([]);
+      set_selected_doc_id(null);
+    }
+  }, [tree, selected_book_id]);
+
+  useEffect(() => {
+    set_selected_doc_id(null);
+    if (!selected_book_id) {
+      set_documents([]);
+      return;
+    }
+    void load_documents(selected_book_id);
+  }, [selected_book_id]);
+
+  // 当前选中书籍节点
+  const selected_book = selected_book_id ? find_node(tree, selected_book_id) : null;
+  // 当前选中文档摘要
+  const selected_document = documents.find((item) => item.id === selected_doc_id) ?? null;
+
+  // 新建根书籍
+  async function handle_create_root() {
+    const name = new_root_name.trim();
+    if (!name)
+      return;
+    set_busy(true);
+    set_error(null);
+    try {
+      const book = await book_create(null, name);
+      set_new_root_name("");
+      await load_tree();
+      set_selected_book_id(book.id);
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  // 在当前书籍下新建子书籍
+  async function handle_create_child() {
+    const name = new_child_name.trim();
+    if (!selected_book_id || !name)
+      return;
+    set_busy(true);
+    set_error(null);
+    try {
+      const book = await book_create(selected_book_id, name);
+      set_new_child_name("");
+      await load_tree();
+      set_selected_book_id(book.id);
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  // 删除书籍
+  async function handle_delete_book(id: string) {
+    if (!window.confirm("确定删除这本书籍及其全部子书籍、文档？此操作不可撤销。"))
+      return;
+    set_busy(true);
+    set_error(null);
+    try {
+      await book_delete(id);
+      if (selected_book_id === id) {
+        set_selected_book_id(null);
+        set_documents([]);
+        set_selected_doc_id(null);
+      }
+      await load_tree();
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  // 新建文档
+  async function handle_create_document() {
+    if (!selected_book_id)
+      return;
+    set_busy(true);
+    set_error(null);
+    try {
+      const created = await document_create(
+        selected_book_id,
+        null,
+        new_doc_title.trim() || "未命名文档",
+      );
+      set_new_doc_title("");
+      await load_documents(selected_book_id);
+      set_selected_doc_id(created.id);
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  // 删除文档
+  async function handle_delete_document(id: string) {
+    if (!window.confirm("确定删除这篇文档？此操作不可撤销。"))
+      return;
+    if (!selected_book_id)
+      return;
+    set_busy(true);
+    set_error(null);
+    try {
+      await document_delete(id);
+      if (selected_doc_id === id)
+        set_selected_doc_id(null);
+      await load_documents(selected_book_id);
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  return (
+    <section className="bookshelf-view">
+      {error && <p className="view-error">{error}</p>}
+      <div className="bookshelf-layout">
+        <aside className="book-tree-panel">
+          <div className="panel-heading">
+            <h2>书籍</h2>
+            <span className="muted-text">{tree.length} 本根书籍</span>
+          </div>
+          <div className="create-row">
+            <input
+              type="text"
+              value={new_root_name}
+              onChange={(event) => set_new_root_name(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter")
+                  void handle_create_root();
+              }}
+              placeholder="新建书籍名称"
+              disabled={busy}
+            />
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={handle_create_root}
+              disabled={busy || !new_root_name.trim()}
+            >
+              新建
+            </button>
+          </div>
+          <div className="book-tree">
+            {tree.length === 0 ? (
+              <p className="muted-text">书架还没有书籍，先创建一本根书籍吧。</p>
+            ) : (
+              tree.map((node) => (
+                <BookTreeItem
+                  key={node.id}
+                  node={node}
+                  depth={0}
+                  selected_id={selected_book_id}
+                  on_select={(id) => {
+                    set_selected_book_id(id);
+                    set_new_child_name("");
+                    set_new_doc_title("");
+                    set_error(null);
+                  }}
+                  on_delete={(id) => void handle_delete_book(id)}
+                />
+              ))
+            )}
+          </div>
+        </aside>
+
+        <div className="book-content-panel">
+          {selected_book ? (
+            <>
+              <header className="book-header">
+                <div>
+                  <h2>{selected_book.name}</h2>
+                  <p>{selected_book.description || `共 ${documents.length} 篇文档`}</p>
+                </div>
+              </header>
+
+              <div className="book-actions">
+                <div className="create-row">
+                  <input
+                    type="text"
+                    value={new_child_name}
+                    onChange={(event) => set_new_child_name(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter")
+                        void handle_create_child();
+                    }}
+                    placeholder="新建子书籍名称"
+                    disabled={busy}
+                  />
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    onClick={handle_create_child}
+                    disabled={busy || !new_child_name.trim()}
+                  >
+                    添加子书籍
+                  </button>
+                </div>
+                <div className="create-row">
+                  <input
+                    type="text"
+                    value={new_doc_title}
+                    onChange={(event) => set_new_doc_title(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter")
+                        void handle_create_document();
+                    }}
+                    placeholder="新建文档标题"
+                    disabled={busy}
+                  />
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    onClick={handle_create_document}
+                    disabled={busy}
+                  >
+                    新建文档
+                  </button>
+                </div>
+              </div>
+
+              <div className="book-split">
+                <aside className="doc-list-panel">
+                  <h3>文档列表</h3>
+                  {documents.length === 0 ? (
+                    <p className="muted-text">这本书还没有文档。</p>
+                  ) : (
+                    <ul className="doc-list">
+                      {documents.map((document) => (
+                        <li key={document.id}>
+                          <div
+                            className={
+                              document.id === selected_doc_id
+                                ? "doc-row doc-row-active"
+                                : "doc-row"
+                            }
+                            onClick={() => set_selected_doc_id(document.id)}
+                          >
+                            <div className="doc-row-main">
+                              <span className="doc-title">{document.title}</span>
+                              <span className="doc-time">{format_time(document.updated_at)}</span>
+                            </div>
+                            <button
+                              type="button"
+                              className="icon-button"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                void handle_delete_document(document.id);
+                              }}
+                            >
+                              删除
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </aside>
+
+                <section className="doc-editor-panel">
+                  {selected_document ? (
+                    <div className="editor-placeholder">
+                      <h3>{selected_document.title}</h3>
+                      <p className="muted-text">文档已加载。富文本编辑器将在后续迭代接入此区域。</p>
+                    </div>
+                  ) : (
+                    <div className="empty-hint">
+                      <h3>选择或新建一篇文档</h3>
+                      <p>文档将保存在当前书籍下，正文使用编辑器 JSON 格式存储。</p>
+                    </div>
+                  )}
+                </section>
+              </div>
+            </>
+          ) : (
+            <div className="empty-hint">
+              <h3>从左侧选择一本书籍</h3>
+              <p>书籍支持无限嵌套，你可以在选中书籍后添加子书籍与文档。</p>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}

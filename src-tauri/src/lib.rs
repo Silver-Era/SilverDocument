@@ -10,6 +10,7 @@ use tauri::Manager;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             // 最近文档库记录保存在应用配置目录
             let config_dir = app.path().app_config_dir()?;
@@ -29,6 +30,7 @@ pub fn run() {
             commands::book::book_move,
             commands::book::book_delete,
             commands::document::document_create,
+            commands::document::document_list,
             commands::document::document_load,
             commands::document::document_save,
             commands::document::document_delete,

@@ -1,3 +1,10 @@
+.boot-screen {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--color-muted);
+}
+
 .app-shell {
   display: flex;
   height: 100%;
@@ -32,6 +39,7 @@
   color: var(--color-sidebar-text);
   font-size: 18px;
   font-weight: 700;
+  flex-shrink: 0;
 }
 
 .brand-title {
@@ -44,6 +52,10 @@
   margin-top: 2px;
   color: var(--color-sidebar-muted);
   font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 150px;
 }
 
 .nav {
@@ -103,16 +115,8 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--color-warning);
-  flex-shrink: 0;
-}
-
-.core-status[data-status="connected"] .status-dot {
   background: var(--color-success);
-}
-
-.core-status[data-status="disconnected"] .status-dot {
-  background: var(--color-danger);
+  flex-shrink: 0;
 }
 
 .workspace {
@@ -120,47 +124,71 @@
   flex-direction: column;
   flex: 1;
   min-width: 0;
-  padding: 32px 40px;
-  overflow: auto;
+  min-height: 0;
+  padding: 28px 36px;
+  overflow: hidden;
+}
+
+.workspace-header {
+  flex-shrink: 0;
+  margin-bottom: 18px;
 }
 
 .workspace-header h1 {
   margin: 0;
-  font-size: 26px;
+  font-size: 25px;
   letter-spacing: 0.02em;
 }
 
 .workspace-header p {
-  margin: 6px 0 0;
+  margin: 5px 0 0;
   color: var(--color-muted);
 }
 
-.empty-state {
-  display: flex;
+.settings-panel {
   flex: 1;
-  align-items: center;
-  justify-content: center;
-  padding: 32px 0;
+  min-height: 0;
+  overflow: auto;
 }
 
-.empty-card {
-  width: 100%;
-  max-width: 560px;
-  padding: 32px;
+.panel-card {
+  max-width: 640px;
+  padding: 24px 26px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   box-shadow: var(--shadow-card);
-  text-align: center;
 }
 
-.empty-card h2 {
-  margin: 0;
+.panel-card h2 {
+  margin: 0 0 16px;
   font-size: 18px;
-  color: var(--color-ink-soft);
 }
 
-.empty-card p {
-  margin: 10px 0 0;
+.info-list {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 10px 14px;
+  margin: 0 0 20px;
+}
+
+.info-list dt {
   color: var(--color-muted);
+  font-size: 13px;
+}
+
+.info-list dd {
+  margin: 0;
+  word-break: break-all;
+}
+
+.mono {
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 12px;
+}
+
+.error-text {
+  margin: 0 0 12px;
+  color: #a54545;
+  font-size: 13px;
 }
