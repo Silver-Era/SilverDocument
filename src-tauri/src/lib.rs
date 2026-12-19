@@ -69,6 +69,7 @@ pub fn run() {
             commands::asset::asset_import,
             commands::asset::asset_info,
             commands::asset::asset_path,
+            commands::search::search_query,
         ])
         .run(tauri::generate_context!())
         .expect("启动白银纪事失败");

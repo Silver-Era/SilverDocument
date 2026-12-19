@@ -1,7 +1,9 @@
 use crate::domain::model::{AssetMeta, Document, Note};
 use crate::infra::error::AppError;
 use crate::services::library_service::{self, AppState, LibraryInfo};
-use crate::services::{asset_service, book_service, document_service, note_service};
+use crate::services::{
+    asset_service, book_service, document_service, note_service, search_service,
+};
 use serde_json::json;
 use std::fs;
 use std::path::Path;
@@ -521,6 +523,78 @@ fn operations_without_open_library_return_conflict() {
         "conflict",
     );
     library_service::close_library(&state).expect("关闭空会话应成功");
+}
+
+#[test]
+fn search_query_matches_content_and_filters_scope() {
+    let (dir, state) = temp_state();
+    create_library_in(dir.path(), &state);
+    let (book_id, document_id) = state
+        .with_session(|session| {
+            let book = book_service::create_book(session, None, "Rust 指南")?;
+            let document =
+                document_service::create_document(session, &book.id, None, "编辑器笔记")?;
+            document_service::save_document(
+                session,
+                &document.id,
+                None,
+                json!({
+                    "type": "doc",
+                    "content": [
+                        { "type": "paragraph", "content": [{ "type": "text", "text": "ProseMirror 富文本内核" }] }
+                    ]
+                }),
+            )?;
+            let note = note_service::create_note(session, "灵感")?;
+            note_service::save_note(
+                session,
+                &note.id,
+                None,
+                json!({
+                    "type": "doc",
+                    "content": [
+                        { "type": "paragraph", "content": [{ "type": "text", "text": "白银纪事检索" }] }
+                    ]
+                }),
+            )?;
+            Ok((book.id, document.id))
+        })
+        .expect("准备检索数据失败");
+
+    let doc_hits = state
+        .with_session(|session| search_service::search_query(session, "ProseMirror", None))
+        .expect("检索文档失败");
+    assert_eq!(doc_hits.len(), 1);
+    assert_eq!(doc_hits[0].kind, "document");
+    assert_eq!(doc_hits[0].id, document_id);
+    assert_eq!(doc_hits[0].book_id.as_deref(), Some(book_id.as_str()));
+
+    let book_hits = state
+        .with_session(|session| search_service::search_query(session, "Rust", Some("books")))
+        .expect("检索书籍失败");
+    assert_eq!(book_hits.len(), 1);
+    assert_eq!(book_hits[0].id, book_id);
+
+    let filtered_out = state
+        .with_session(|session| search_service::search_query(session, "Rust", Some("documents")))
+        .expect("按范围检索失败");
+    assert!(filtered_out.is_empty());
+
+    let note_hits = state
+        .with_session(|session| search_service::search_query(session, "检索", Some("notes")))
+        .expect("检索小记失败");
+    assert_eq!(note_hits.len(), 1);
+    assert_eq!(note_hits[0].kind, "note");
+
+    let blank_hits = state
+        .with_session(|session| search_service::search_query(session, "   ", None))
+        .expect("空关键词检索失败");
+    assert!(blank_hits.is_empty());
+
+    let invalid_scope = state
+        .with_session(|session| search_service::search_query(session, "Rust", Some("bad")))
+        .expect_err("非法范围应失败");
+    assert_eq!(invalid_scope.code(), "validation");
 }
 
 #[test]

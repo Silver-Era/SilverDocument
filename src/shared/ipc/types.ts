@@ -99,6 +99,16 @@ export interface AssetMeta {
   created_at: string;
 }
 
+// 检索命中记录
+export interface SearchRecord {
+  kind: "book" | "document" | "note" | string;
+  id: string;
+  title: string;
+  snippet: string;
+  book_id: string | null;
+  updated_at: string;
+}
+
 // 统一接口错误
 export interface AppErrorPayload {
   code: string;

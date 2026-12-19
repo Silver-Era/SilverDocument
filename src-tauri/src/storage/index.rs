@@ -10,7 +10,7 @@ use std::fs;
 use std::path::Path;
 
 // 索引结构版本
-pub const INDEX_SCHEMA_VERSION: u32 = 1;
+pub const INDEX_SCHEMA_VERSION: u32 = 2;
 
 // 元数据键名
 const META_INDEX_SCHEMA_VERSION: &str = "index_schema_version";
@@ -25,6 +25,17 @@ pub struct IndexStats {
     pub document_count: usize,
     pub note_count: usize,
     pub asset_count: usize,
+}
+
+// 检索命中记录
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SearchRecord {
+    pub kind: String,
+    pub id: String,
+    pub title: String,
+    pub snippet: String,
+    pub book_id: Option<String>,
+    pub updated_at: String,
 }
 
 // SQLite 派生索引存储
@@ -44,7 +55,7 @@ impl IndexStore {
         })?;
         let store = Self { conn };
         store.configure()?;
-        store.initialize_schema()?;
+        store.prepare_schema()?;
         Ok(store)
     }
 
@@ -53,8 +64,52 @@ impl IndexStore {
         let conn = Connection::open_in_memory().map_err(db_err)?;
         let store = Self { conn };
         store.configure()?;
-        store.initialize_schema()?;
+        store.prepare_schema()?;
         Ok(store)
+    }
+
+    // 初始化或升级索引表结构
+    fn prepare_schema(&self) -> Result<(), AppError> {
+        self.initialize_schema()?;
+        let stored_version = self.meta_get(META_INDEX_SCHEMA_VERSION)?;
+        let documents_ready = self.table_has_column("documents", "content_text")?;
+        let notes_ready = self.table_has_column("notes", "content_text")?;
+        let expected_version = INDEX_SCHEMA_VERSION.to_string();
+        let version_matches = stored_version.as_deref() == Some(expected_version.as_str());
+        // 旧版结构或缺少新列时整体重建索引表（索引为派生数据，可直接丢弃）
+        if !documents_ready || !notes_ready || (!version_matches && stored_version.is_some()) {
+            self.conn
+                .execute_batch(
+                    "DROP TABLE IF EXISTS document_assets;
+                     DROP TABLE IF EXISTS documents;
+                     DROP TABLE IF EXISTS notes;
+                     DROP TABLE IF EXISTS assets;
+                     DROP TABLE IF EXISTS books;
+                     DROP TABLE IF EXISTS meta;",
+                )
+                .map_err(db_err)?;
+            self.initialize_schema()?;
+        }
+        Ok(())
+    }
+
+    // 判断表是否包含指定列
+    fn table_has_column(&self, table: &str, column: &str) -> Result<bool, AppError> {
+        let sql = match table {
+            "documents" => "PRAGMA table_info(documents)",
+            "notes" => "PRAGMA table_info(notes)",
+            _ => return Ok(false),
+        };
+        let mut stmt = self.conn.prepare(sql).map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(db_err)?;
+        for name in rows {
+            if name.map_err(db_err)? == column {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     // 配置 SQLite 运行参数
@@ -89,6 +144,7 @@ impl IndexStore {
                     book_id TEXT NOT NULL,
                     parent_node_id TEXT,
                     title TEXT NOT NULL,
+                    content_text TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
@@ -97,6 +153,7 @@ impl IndexStore {
                 CREATE TABLE IF NOT EXISTS notes (
                     id TEXT PRIMARY KEY,
                     title TEXT NOT NULL,
+                    content_text TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
@@ -223,13 +280,20 @@ impl IndexStore {
     pub fn upsert_note(&mut self, note: &Note) -> Result<(), AppError> {
         self.conn
             .execute(
-                "INSERT INTO notes (id, title, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4)
+                "INSERT INTO notes (id, title, content_text, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(id) DO UPDATE SET
                     title = excluded.title,
+                    content_text = excluded.content_text,
                     created_at = excluded.created_at,
                     updated_at = excluded.updated_at",
-                params![note.id, note.title, note.created_at, note.updated_at],
+                params![
+                    note.id,
+                    note.title,
+                    extract_plain_text(&note.content),
+                    note.created_at,
+                    note.updated_at
+                ],
             )
             .map_err(db_err)?;
         Ok(())
@@ -381,6 +445,52 @@ impl IndexStore {
             .map_err(db_err)
     }
 
+    // 全文检索书籍名称/简介、文档标题/正文、小记标题/正文
+    pub fn search(&self, keyword: &str, limit: usize) -> Result<Vec<SearchRecord>, AppError> {
+        let pattern = format!("%{}%", escape_like(keyword));
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT 'book' AS kind, id, name AS title, description AS body, NULL AS book_id, updated_at
+                 FROM books
+                 WHERE name LIKE ?1 ESCAPE '\\' OR description LIKE ?1 ESCAPE '\\'
+                 UNION ALL
+                 SELECT 'document', id, title, content_text, book_id, updated_at
+                 FROM documents
+                 WHERE title LIKE ?1 ESCAPE '\\' OR content_text LIKE ?1 ESCAPE '\\'
+                 UNION ALL
+                 SELECT 'note', id, title, content_text, NULL, updated_at
+                 FROM notes
+                 WHERE title LIKE ?1 ESCAPE '\\' OR content_text LIKE ?1 ESCAPE '\\'
+                 ORDER BY updated_at DESC
+                 LIMIT ?2",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map(params![pattern, limit as i64], |row| {
+                let kind: String = row.get(0)?;
+                let id: String = row.get(1)?;
+                let title: String = row.get(2)?;
+                let body: String = row.get(3)?;
+                let book_id: Option<String> = row.get(4)?;
+                let updated_at: String = row.get(5)?;
+                Ok(SearchRecord {
+                    kind,
+                    id,
+                    title,
+                    snippet: make_snippet(&body, keyword),
+                    book_id,
+                    updated_at,
+                })
+            })
+            .map_err(db_err)?;
+        let mut records = Vec::new();
+        for row in rows {
+            records.push(row.map_err(db_err)?);
+        }
+        Ok(records)
+    }
+
     // 查询文档引用的附件哈希
     pub fn document_asset_hashes(&self, document_id: &str) -> Result<Vec<String>, AppError> {
         let mut stmt = self
@@ -474,12 +584,13 @@ fn insert_book_in_tx(tx: &Transaction<'_>, book: &Book) -> Result<(), AppError> 
 // 在事务中写入文档索引及附件引用
 fn upsert_document_in_tx(tx: &Transaction<'_>, document: &Document) -> Result<(), AppError> {
     tx.execute(
-        "INSERT INTO documents (id, book_id, parent_node_id, title, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        "INSERT INTO documents (id, book_id, parent_node_id, title, content_text, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT(id) DO UPDATE SET
             book_id = excluded.book_id,
             parent_node_id = excluded.parent_node_id,
             title = excluded.title,
+            content_text = excluded.content_text,
             created_at = excluded.created_at,
             updated_at = excluded.updated_at",
         params![
@@ -487,6 +598,7 @@ fn upsert_document_in_tx(tx: &Transaction<'_>, document: &Document) -> Result<()
             document.book_id,
             document.parent_node_id,
             document.title,
+            extract_plain_text(&document.content),
             document.created_at,
             document.updated_at
         ],
@@ -510,13 +622,20 @@ fn upsert_document_in_tx(tx: &Transaction<'_>, document: &Document) -> Result<()
 // 在事务中写入小记索引
 fn insert_note_in_tx(tx: &Transaction<'_>, note: &Note) -> Result<(), AppError> {
     tx.execute(
-        "INSERT INTO notes (id, title, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4)
+        "INSERT INTO notes (id, title, content_text, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT(id) DO UPDATE SET
             title = excluded.title,
+            content_text = excluded.content_text,
             created_at = excluded.created_at,
             updated_at = excluded.updated_at",
-        params![note.id, note.title, note.created_at, note.updated_at],
+        params![
+            note.id,
+            note.title,
+            extract_plain_text(&note.content),
+            note.created_at,
+            note.updated_at
+        ],
     )
     .map_err(db_err)?;
     Ok(())
@@ -544,6 +663,89 @@ fn insert_asset_in_tx(tx: &Transaction<'_>, meta: &AssetMeta) -> Result<(), AppE
     )
     .map_err(db_err)?;
     Ok(())
+}
+
+// 从 ProseMirror 正文提取可检索纯文本
+fn extract_plain_text(content: &Value) -> String {
+    let mut parts = Vec::new();
+    collect_plain_text(content, &mut parts);
+    parts.join(" ")
+}
+
+// 递归收集文本节点与附件名称
+fn collect_plain_text(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            // 文本节点 content.text
+            if let Some(text) = map.get("text").and_then(Value::as_str) {
+                if !text.is_empty() {
+                    out.push(text.to_string());
+                }
+            }
+            // 附件节点补充名称参与检索
+            if map.get("type").and_then(Value::as_str) == Some("attachment") {
+                if let Some(name) = map
+                    .get("attrs")
+                    .and_then(Value::as_object)
+                    .and_then(|attrs| attrs.get("name"))
+                    .and_then(Value::as_str)
+                {
+                    out.push(name.to_string());
+                }
+            }
+            for child in map.values() {
+                collect_plain_text(child, out);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_plain_text(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+// 转义 LIKE 通配符
+fn escape_like(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '%' => out.push_str("\\%"),
+            '_' => out.push_str("\\_"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+// 生成检索摘要文本
+fn make_snippet(body: &str, keyword: &str) -> String {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let chars: Vec<char> = trimmed.chars().collect();
+    const MAX_SNIPPET_CHARS: usize = 120;
+    if chars.len() <= MAX_SNIPPET_CHARS {
+        return trimmed.to_string();
+    }
+    let lower = trimmed.to_lowercase();
+    let lower_keyword = keyword.to_lowercase();
+    let start = lower
+        .find(&lower_keyword)
+        .map(|byte_pos| lower[..byte_pos].chars().count().saturating_sub(30))
+        .unwrap_or(0);
+    let end = (start + MAX_SNIPPET_CHARS).min(chars.len());
+    let mut snippet: String = chars[start..end].iter().collect();
+    if start > 0 {
+        snippet.insert(0, '…');
+    }
+    if end < chars.len() {
+        snippet.push('…');
+    }
+    snippet
 }
 
 // 从 ProseMirror 正文递归提取附件哈希

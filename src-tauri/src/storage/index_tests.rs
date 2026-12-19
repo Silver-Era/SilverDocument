@@ -247,6 +247,51 @@ fn remove_missing_entities_are_noop() {
 }
 
 #[test]
+fn search_matches_books_documents_notes_and_escapes_wildcards() {
+    let (_dir, store) = initialized_store();
+    let book = Book::new(None, "Rust 指南", 0).expect("构造书籍失败");
+    store.save_book(&book).expect("保存书籍失败");
+    let mut document = Document::new(&book.id, None, "学习笔记").expect("构造文档失败");
+    document.content = json!({
+        "type": "doc",
+        "content": [
+            { "type": "paragraph", "content": [{ "type": "text", "text": "关于编辑器内核的笔记" }] }
+        ]
+    });
+    store.save_document(&document).expect("保存文档失败");
+    let mut note = Note::new("灵感").expect("构造小记失败");
+    note.content = json!({
+        "type": "doc",
+        "content": [
+            { "type": "paragraph", "content": [{ "type": "text", "text": "白银纪事检索测试" }] }
+        ]
+    });
+    store.save_note(&note).expect("保存小记失败");
+
+    let mut index = IndexStore::open_in_memory().expect("打开内存索引失败");
+    index.rebuild_from_files(&store).expect("重建索引失败");
+
+    let book_hits = index.search("Rust", 10).expect("检索书籍失败");
+    assert_eq!(book_hits.len(), 1);
+    assert_eq!(book_hits[0].kind, "book");
+    assert_eq!(book_hits[0].id, book.id);
+
+    let doc_hits = index.search("编辑器内核", 10).expect("检索文档失败");
+    assert_eq!(doc_hits.len(), 1);
+    assert_eq!(doc_hits[0].kind, "document");
+    assert_eq!(doc_hits[0].book_id.as_deref(), Some(book.id.as_str()));
+
+    let note_hits = index.search("检索测试", 10).expect("检索小记失败");
+    assert_eq!(note_hits.len(), 1);
+    assert_eq!(note_hits[0].kind, "note");
+    assert_eq!(note_hits[0].id, note.id);
+
+    // LIKE 通配符应被转义，不会匹配全部记录
+    let wildcard_hits = index.search("%", 10).expect("检索通配符失败");
+    assert!(wildcard_hits.is_empty());
+}
+
+#[test]
 fn open_invalid_path_returns_database_error() {
     let dir = tempdir().expect("创建临时目录失败");
     // 将目录本身作为数据库文件路径应失败
