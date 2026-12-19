@@ -1,0 +1,264 @@
+use crate::domain::model::{AssetMeta, Book, Document, Library, Note};
+use crate::domain::validation::{ensure_supported_version, validate_document_content};
+use crate::infra::error::AppError;
+use crate::infra::id::validate_id;
+use crate::storage::atomic::{read_json, write_json_atomic};
+use crate::storage::paths::LibraryPaths;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::PathBuf;
+
+// 基于文件目录的文档库存储
+#[derive(Debug, Clone)]
+pub struct FileStore {
+    paths: LibraryPaths,
+}
+
+impl FileStore {
+    // 创建文档库文件存储
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self {
+            paths: LibraryPaths::new(root),
+        }
+    }
+
+    // 获取路径计算器
+    pub fn paths(&self) -> &LibraryPaths {
+        &self.paths
+    }
+
+    // 判断文档库元数据是否存在
+    pub fn library_exists(&self) -> bool {
+        self.paths.library_file().exists()
+    }
+
+    // 创建新文档库
+    pub fn create_library(&self, name: &str) -> Result<Library, AppError> {
+        // 已有文档库时拒绝覆盖
+        if self.library_exists() {
+            return Err(AppError::Conflict(format!(
+                "文档库已存在：{}",
+                self.paths.root().display()
+            )));
+        }
+        let library = Library::new(name)?;
+        self.paths.ensure_layout()?;
+        write_json_atomic(&self.paths.library_file(), &library)?;
+        Ok(library)
+    }
+
+    // 读取文档库元数据
+    pub fn open_library(&self) -> Result<Library, AppError> {
+        let library: Library = read_json(&self.paths.library_file())?;
+        ensure_supported_version(library.schema_version, "文档库")?;
+        validate_id(&library.id)?;
+        Ok(library)
+    }
+
+    // 保存文档库元数据
+    pub fn save_library(&self, library: &Library) -> Result<(), AppError> {
+        ensure_supported_version(library.schema_version, "文档库")?;
+        validate_id(&library.id)?;
+        write_json_atomic(&self.paths.library_file(), library)
+    }
+
+    // 保存书籍元数据
+    pub fn save_book(&self, book: &Book) -> Result<(), AppError> {
+        ensure_supported_version(book.schema_version, "书籍")?;
+        validate_id(&book.id)?;
+        // 校验父书籍 ID 格式
+        if let Some(parent_id) = &book.parent_id {
+            validate_id(parent_id)?;
+        }
+        let path = self.paths.book_file(&book.id)?;
+        write_json_atomic(&path, book)
+    }
+
+    // 读取书籍元数据
+    pub fn load_book(&self, book_id: &str) -> Result<Book, AppError> {
+        validate_id(book_id)?;
+        let path = self.paths.book_file(book_id)?;
+        let book: Book = read_json(&path)?;
+        ensure_supported_version(book.schema_version, "书籍")?;
+        Ok(book)
+    }
+
+    // 列出全部书籍元数据
+    pub fn list_books(&self) -> Result<Vec<Book>, AppError> {
+        let books_dir = self.paths.books_dir();
+        let mut books = Vec::new();
+        // 书籍目录不存在视为空列表
+        let entries = match fs::read_dir(&books_dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(books),
+            Err(err) => return Err(AppError::io(&books_dir, err)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|err| AppError::io(&books_dir, err))?;
+            // 仅处理目录项
+            if !entry
+                .file_type()
+                .map_err(|err| AppError::io(entry.path(), err))?
+                .is_dir()
+            {
+                continue;
+            }
+            let book_file = entry.path().join(crate::storage::paths::BOOK_FILE_NAME);
+            // 跳过缺少元数据的残留目录
+            if !book_file.exists() {
+                continue;
+            }
+            let book: Book = read_json(&book_file)?;
+            ensure_supported_version(book.schema_version, "书籍")?;
+            books.push(book);
+        }
+        books.sort_by(|a, b| a.sort_order.cmp(&b.sort_order).then(a.id.cmp(&b.id)));
+        Ok(books)
+    }
+
+    // 删除书籍及其全部文档文件
+    pub fn delete_book(&self, book_id: &str) -> Result<(), AppError> {
+        let dir = self.paths.book_dir(book_id)?;
+        match fs::remove_dir_all(&dir) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == ErrorKind::NotFound => {
+                Err(AppError::NotFound(format!("书籍不存在：{book_id}")))
+            }
+            Err(err) => Err(AppError::io(&dir, err)),
+        }
+    }
+
+    // 保存文档
+    pub fn save_document(&self, document: &Document) -> Result<(), AppError> {
+        ensure_supported_version(document.schema_version, "文档")?;
+        validate_id(&document.id)?;
+        validate_id(&document.book_id)?;
+        // 校验书籍内部节点 ID 格式
+        if let Some(node_id) = &document.parent_node_id {
+            validate_id(node_id)?;
+        }
+        validate_document_content(&document.content)?;
+        let path = self.paths.document_file(&document.book_id, &document.id)?;
+        write_json_atomic(&path, document)
+    }
+
+    // 读取文档
+    pub fn load_document(&self, book_id: &str, document_id: &str) -> Result<Document, AppError> {
+        validate_id(book_id)?;
+        validate_id(document_id)?;
+        let path = self.paths.document_file(book_id, document_id)?;
+        let document: Document = read_json(&path)?;
+        ensure_supported_version(document.schema_version, "文档")?;
+        validate_document_content(&document.content)?;
+        Ok(document)
+    }
+
+    // 列出书籍内全部文档
+    pub fn list_documents(&self, book_id: &str) -> Result<Vec<Document>, AppError> {
+        validate_id(book_id)?;
+        let documents_dir = self.paths.book_documents_dir(book_id)?;
+        let mut documents = Vec::new();
+        // 文档目录不存在视为空列表
+        let entries = match fs::read_dir(&documents_dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(documents),
+            Err(err) => return Err(AppError::io(&documents_dir, err)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|err| AppError::io(&documents_dir, err))?;
+            let path = entry.path();
+            // 仅处理 .json 文档文件
+            if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
+            }
+            let document: Document = read_json(&path)?;
+            ensure_supported_version(document.schema_version, "文档")?;
+            documents.push(document);
+        }
+        documents.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(documents)
+    }
+
+    // 删除文档
+    pub fn delete_document(&self, book_id: &str, document_id: &str) -> Result<(), AppError> {
+        validate_id(book_id)?;
+        validate_id(document_id)?;
+        let path = self.paths.document_file(book_id, document_id)?;
+        remove_file_or_not_found(&path, &format!("文档不存在：{document_id}"))
+    }
+
+    // 保存小记
+    pub fn save_note(&self, note: &Note) -> Result<(), AppError> {
+        ensure_supported_version(note.schema_version, "小记")?;
+        validate_id(&note.id)?;
+        validate_document_content(&note.content)?;
+        let path = self.paths.note_file(&note.id)?;
+        write_json_atomic(&path, note)
+    }
+
+    // 读取小记
+    pub fn load_note(&self, note_id: &str) -> Result<Note, AppError> {
+        validate_id(note_id)?;
+        let path = self.paths.note_file(note_id)?;
+        let note: Note = read_json(&path)?;
+        ensure_supported_version(note.schema_version, "小记")?;
+        validate_document_content(&note.content)?;
+        Ok(note)
+    }
+
+    // 列出全部小记
+    pub fn list_notes(&self) -> Result<Vec<Note>, AppError> {
+        let notes_dir = self.paths.notes_dir();
+        let mut notes = Vec::new();
+        // 小记目录不存在视为空列表
+        let entries = match fs::read_dir(&notes_dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(notes),
+            Err(err) => return Err(AppError::io(&notes_dir, err)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|err| AppError::io(&notes_dir, err))?;
+            let path = entry.path();
+            // 仅处理 .json 小记文件
+            if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
+            }
+            let note: Note = read_json(&path)?;
+            ensure_supported_version(note.schema_version, "小记")?;
+            notes.push(note);
+        }
+        notes.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(notes)
+    }
+
+    // 删除小记
+    pub fn delete_note(&self, note_id: &str) -> Result<(), AppError> {
+        validate_id(note_id)?;
+        let path = self.paths.note_file(note_id)?;
+        remove_file_or_not_found(&path, &format!("小记不存在：{note_id}"))
+    }
+
+    // 保存附件元数据
+    pub fn save_asset_meta(&self, meta: &AssetMeta) -> Result<(), AppError> {
+        ensure_supported_version(meta.schema_version, "附件")?;
+        let path = self.paths.asset_meta_file(&meta.hash)?;
+        write_json_atomic(&path, meta)
+    }
+
+    // 读取附件元数据
+    pub fn load_asset_meta(&self, hash: &str) -> Result<AssetMeta, AppError> {
+        let path = self.paths.asset_meta_file(hash)?;
+        let meta: AssetMeta = read_json(&path)?;
+        ensure_supported_version(meta.schema_version, "附件")?;
+        Ok(meta)
+    }
+}
+
+// 删除文件并将缺失转换为未找到错误
+fn remove_file_or_not_found(path: &std::path::Path, message: &str) -> Result<(), AppError> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == ErrorKind::NotFound => Err(AppError::NotFound(message.to_string())),
+        Err(err) => Err(AppError::io(path, err)),
+    }
+}
