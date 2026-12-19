@@ -33,8 +33,36 @@
 
 .panel-heading {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
+}
+
+.content-panel-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.content-panel-tab {
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.content-panel-tab:hover {
+  color: var(--color-accent);
+  background: var(--color-paper);
+}
+
+.content-panel-tab-active {
+  border-color: var(--color-border);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: 600;
 }
 
 .panel-heading h2 {

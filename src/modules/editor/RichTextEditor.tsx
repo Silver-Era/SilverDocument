@@ -4,9 +4,20 @@ import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { asset_import } from "../../shared/ipc/asset";
 import { parse_app_error } from "../../shared/ipc/error";
+import { encrypt_text } from "../../shared/utils/crypto";
 import type { ProseMirrorDoc } from "../../shared/ipc/types";
 import { EDITOR_EXTENSIONS } from "./extensions";
 import "./RichTextEditor.css";
+
+// 加密所选文本对话框状态
+interface EncryptDialogState {
+  from: number;
+  to: number;
+  text: string;
+  password: string;
+  confirm: string;
+  hint: string;
+}
 
 interface RichTextEditorProps {
   initial_content: ProseMirrorDoc;
@@ -46,6 +57,10 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
   const [attaching, set_attaching] = useState(false);
   // 附件导入错误
   const [attach_error, set_attach_error] = useState<string | null>(null);
+  // 加密文本对话框与状态
+  const [encrypt_dialog, set_encrypt_dialog] = useState<EncryptDialogState | null>(null);
+  const [encrypt_error, set_encrypt_error] = useState<string | null>(null);
+  const [encrypting, set_encrypting] = useState(false);
 
   const editor = useEditor(
     {
@@ -119,6 +134,81 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
       return;
     }
     editor.chain().focus().extendMarkRange("link").setLink({ href: url.trim() }).run();
+  }
+
+  // 打开加密文本对话框并记录当前选区
+  function handle_encrypt_click() {
+    if (!editor)
+      return;
+    const { from, to, empty } = editor.state.selection;
+    if (empty || from === to) {
+      set_encrypt_error("请先选中要加密的文本");
+      return;
+    }
+    const selected_text = editor.state.doc.textBetween(from, to, "\n");
+    if (!selected_text.trim()) {
+      set_encrypt_error("选中的内容不包含可加密的文本");
+      return;
+    }
+    set_encrypt_error(null);
+    set_encrypt_dialog({
+      from,
+      to,
+      text: selected_text,
+      password: "",
+      confirm: "",
+      hint: "",
+    });
+  }
+
+  // 确认加密：替换选中文本为加密节点
+  async function handle_confirm_encrypt() {
+    if (!editor || !encrypt_dialog || encrypting)
+      return;
+    if (!encrypt_dialog.password) {
+      set_encrypt_error("请输入密码");
+      return;
+    }
+    if (encrypt_dialog.password !== encrypt_dialog.confirm) {
+      set_encrypt_error("两次输入的密码不一致");
+      return;
+    }
+    set_encrypting(true);
+    set_encrypt_error(null);
+    try {
+      const payload = await encrypt_text(encrypt_dialog.text, encrypt_dialog.password);
+      const node = {
+        type: "encryptedText",
+        attrs: {
+          version: payload.version,
+          ciphertext: payload.ciphertext,
+          iv: payload.iv,
+          salt: payload.salt,
+          iterations: payload.iterations,
+          hint: encrypt_dialog.hint.trim(),
+        },
+      };
+      editor
+        .chain()
+        .focus()
+        .deleteRange({ from: encrypt_dialog.from, to: encrypt_dialog.to })
+        .insertContentAt(encrypt_dialog.from, node)
+        .run();
+      set_encrypt_dialog(null);
+    } catch (err) {
+      set_encrypt_error(err instanceof Error ? err.message : "加密失败");
+    } finally {
+      set_encrypting(false);
+    }
+  }
+
+  // 取消加密并恢复原选区
+  function handle_cancel_encrypt() {
+    const dialog = encrypt_dialog;
+    set_encrypt_dialog(null);
+    set_encrypt_error(null);
+    if (editor && dialog)
+      editor.chain().focus().setTextSelection({ from: dialog.from, to: dialog.to }).run();
   }
 
   return (
@@ -268,10 +358,91 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
             title="从本地选择源码/音频/视频等文件，拷贝入库并插入文档"
             on_click={() => void handle_attach()}
           />
+          <ToolbarButton
+            editor={editor}
+            label="加密文本"
+            title="将选中的文本加密加锁（需设置独立密码）"
+            on_click={handle_encrypt_click}
+          />
         </div>
       </div>
       {attach_error && <p className="editor-error">附件导入失败：{attach_error}</p>}
+      {encrypt_error && !encrypt_dialog && (
+        <p className="editor-error">加密文本：{encrypt_error}</p>
+      )}
       <EditorContent editor={editor} className="editor-content-host" />
+      {encrypt_dialog && (
+        <div className="encrypt-dialog-overlay" role="dialog" aria-modal="true" aria-label="加密所选文本">
+          <div className="encrypt-dialog">
+            <h3>加密所选文本</h3>
+            <p className="encrypt-dialog-hint">
+              将加密选中的 {encrypt_dialog.text.length} 个字符并替换为锁节点。密码不会保存，忘记密码将无法恢复内容。
+            </p>
+            <label className="encrypt-dialog-field">
+              <span>密码</span>
+              <input
+                type="password"
+                value={encrypt_dialog.password}
+                onChange={(event) =>
+                  set_encrypt_dialog({ ...encrypt_dialog, password: event.target.value })
+                }
+                placeholder="设置独立密码"
+                disabled={encrypting}
+                autoFocus
+              />
+            </label>
+            <label className="encrypt-dialog-field">
+              <span>确认密码</span>
+              <input
+                type="password"
+                value={encrypt_dialog.confirm}
+                onChange={(event) =>
+                  set_encrypt_dialog({ ...encrypt_dialog, confirm: event.target.value })
+                }
+                placeholder="再次输入密码"
+                disabled={encrypting}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter")
+                    void handle_confirm_encrypt();
+                  else if (event.key === "Escape")
+                    handle_cancel_encrypt();
+                }}
+              />
+            </label>
+            <label className="encrypt-dialog-field">
+              <span>提示（可选，明文显示）</span>
+              <input
+                type="text"
+                value={encrypt_dialog.hint}
+                onChange={(event) =>
+                  set_encrypt_dialog({ ...encrypt_dialog, hint: event.target.value })
+                }
+                placeholder="例如：资产预算"
+                disabled={encrypting}
+              />
+            </label>
+            {encrypt_error && <p className="editor-error">{encrypt_error}</p>}
+            <div className="encrypt-dialog-actions">
+              <button
+                type="button"
+                className="button-secondary"
+                onClick={handle_cancel_encrypt}
+                disabled={encrypting}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="button-primary"
+                onClick={() => void handle_confirm_encrypt()}
+                disabled={encrypting}
+              >
+                {encrypting ? "加密中…" : "加密并加锁"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

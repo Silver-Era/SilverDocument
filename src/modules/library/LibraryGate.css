@@ -157,8 +157,36 @@ button:disabled {
 }
 
 .recent-block h3 {
-  margin: 0 0 10px;
+  margin: 0;
   font-size: 14px;
+}
+
+.recent-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.recent-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.recent-actions .text-button {
+  padding: 2px 4px;
+  border: none;
+  background: transparent;
+  color: var(--color-accent);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.recent-actions .text-button:hover:not(:disabled) {
+  text-decoration: underline;
 }
 
 .recent-list {
@@ -168,8 +196,27 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 180px;
+  max-height: 220px;
   overflow: auto;
+}
+
+.recent-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+}
+
+.recent-row:hover {
+  background: var(--color-paper);
+}
+
+.recent-checkbox {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--color-accent);
 }
 
 .recent-item {
@@ -177,13 +224,31 @@ button:disabled {
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
-  width: 100%;
-  padding: 8px 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 8px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   text-align: left;
   cursor: pointer;
+}
+
+.recent-remove {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.recent-remove:hover:not(:disabled) {
+  border-color: #e7c4c4;
+  background: #fbeaea;
+  color: #a54545;
 }
 
 .recent-item:hover:not(:disabled) {

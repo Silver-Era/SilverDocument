@@ -1,0 +1,153 @@
+.encrypted-node {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  vertical-align: middle;
+  font-size: inherit;
+}
+
+.encrypted-node-locked {
+  gap: 2px;
+}
+
+.encrypted-chip,
+.encrypted-action,
+.encrypted-remove {
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.encrypted-chip {
+  padding: 1px 8px;
+  border: 1px dashed #b08968;
+  border-radius: 999px;
+  background: #fbf3e8;
+  color: #8a5a2b;
+  line-height: 1.6;
+}
+
+.encrypted-chip:hover:not(:disabled) {
+  background: #f6e7d3;
+  border-style: solid;
+}
+
+.encrypted-remove {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-muted);
+  line-height: 1;
+}
+
+.encrypted-remove:hover {
+  background: #fbeaea;
+  color: #a54545;
+}
+
+.encrypted-prompt {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: #fff;
+}
+
+.encrypted-password-input {
+  width: 120px;
+  padding: 2px 5px;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  font-size: 12px;
+  outline: none;
+}
+
+.encrypted-password-input:focus {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-accent-soft);
+}
+
+.encrypted-unlocked-content {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid #b7d2c2;
+  border-radius: var(--radius-sm);
+  background: #f2faf5;
+  white-space: pre-wrap;
+}
+
+.encrypted-plaintext {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.encrypted-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.encrypted-action {
+  padding: 1px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  background: #fff;
+  color: var(--color-ink-soft);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.encrypted-action:hover:not(:disabled) {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.encrypted-action-danger:hover:not(:disabled) {
+  border-color: #d9a3a3;
+  color: #a54545;
+}
+
+.encrypted-editor {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: #fff;
+}
+
+.encrypted-textarea {
+  min-width: 220px;
+  min-height: 64px;
+  padding: 5px 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+
+.encrypted-textarea:focus {
+  border-color: var(--color-accent);
+}
+
+.encrypted-error {
+  color: #a54545;
+  font-size: 11px;
+}
+
+.encrypted-node-selected .encrypted-chip,
+.encrypted-node-selected .encrypted-unlocked-content {
+  box-shadow: 0 0 0 2px var(--color-accent-soft);
+}

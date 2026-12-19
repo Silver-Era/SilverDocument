@@ -84,6 +84,24 @@ pub fn asset_bytes(session: &mut LibrarySession, hash: &str) -> Result<(String, 
     Ok((meta.mime, bytes))
 }
 
+// 列出指定书籍内全部文档引用的附件
+pub fn list_book_assets(
+    session: &mut LibrarySession,
+    book_id: &str,
+) -> Result<Vec<AssetMeta>, AppError> {
+    // 所属书籍必须存在
+    session.store.load_book(book_id)?;
+    let hashes = session.index.book_asset_hashes(book_id)?;
+    let mut assets = Vec::with_capacity(hashes.len());
+    for hash in hashes {
+        // 跳过元数据缺失的残留引用
+        if let Ok(meta) = session.store.load_asset_meta(&hash) {
+            assets.push(meta);
+        }
+    }
+    Ok(assets)
+}
+
 // 流式计算文件 BLAKE3 哈希
 fn hash_file(path: &Path) -> Result<String, AppError> {
     let mut file = File::open(path).map_err(|err| AppError::io(path, err))?;

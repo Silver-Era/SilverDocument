@@ -1,0 +1,44 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { AssetMeta, FileChain } from "./types";
+
+// 获取指定书籍的文件链
+export function file_chain_get(book_id: string): Promise<FileChain> {
+  return invoke<FileChain>("file_chain_get", { book_id });
+}
+
+// 追加书内文档链项
+export function file_chain_add_document(
+  book_id: string,
+  document_id: string,
+  anchor: string | null = null,
+): Promise<FileChain> {
+  return invoke<FileChain>("file_chain_add_document", { book_id, document_id, anchor });
+}
+
+// 追加附件链项
+export function file_chain_add_attachment(
+  book_id: string,
+  asset_hash: string,
+  title: string | null = null,
+): Promise<FileChain> {
+  return invoke<FileChain>("file_chain_add_attachment", { book_id, asset_hash, title });
+}
+
+// 移除文件链链项
+export function file_chain_remove_item(book_id: string, item_id: string): Promise<FileChain> {
+  return invoke<FileChain>("file_chain_remove_item", { book_id, item_id });
+}
+
+// 调整文件链链项顺序
+export function file_chain_move_item(
+  book_id: string,
+  item_id: string,
+  index: number,
+): Promise<FileChain> {
+  return invoke<FileChain>("file_chain_move_item", { book_id, item_id, index });
+}
+
+// 获取书籍内文档引用的附件列表
+export function book_asset_list(book_id: string): Promise<AssetMeta[]> {
+  return invoke<AssetMeta[]>("book_asset_list", { book_id });
+}

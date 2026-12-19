@@ -1,0 +1,198 @@
+.bookmark-panel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 2px;
+}
+
+.bookmark-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 9px;
+  border-bottom: 1px dashed var(--color-border);
+}
+
+.bookmark-form-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
+.panel-input {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 7px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  font-size: 12px;
+  outline: none;
+}
+
+.panel-input:focus {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
+}
+
+.bookmark-form-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bookmark-form-row .panel-input {
+  flex: 1;
+}
+
+.bookmark-color-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 96px;
+}
+
+.bookmark-color-dot {
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.bookmark-color-active {
+  border-color: var(--color-ink);
+  box-shadow: 0 0 0 2px var(--color-accent-soft);
+}
+
+.bookmark-time-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bookmark-time-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
+.bookmark-submit {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.bookmark-error {
+  margin: 0;
+  color: #a54545;
+  font-size: 12px;
+}
+
+.bookmark-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.bookmark-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 8px;
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  background: #fff;
+}
+
+.bookmark-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.bookmark-card-name {
+  font-size: 12px;
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.bookmark-kind-badge {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-size: 10px;
+}
+
+.bookmark-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.bookmark-tag {
+  padding: 1px 5px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-paper);
+  color: var(--color-ink-soft);
+  font-size: 10px;
+}
+
+.bookmark-countdown {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.bookmark-countdown-before_start {
+  color: #3a7ca5;
+}
+
+.bookmark-countdown-active {
+  color: #2f7d5b;
+}
+
+.bookmark-countdown-overdue {
+  color: #a54545;
+}
+
+.bookmark-period {
+  color: var(--color-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.bookmark-description {
+  margin: 0;
+  color: var(--color-ink-soft);
+  font-size: 11px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.bookmark-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.bookmark-card-footer .muted-text {
+  font-size: 10px;
+}
+
+.bookmark-card-actions {
+  display: flex;
+  gap: 6px;
+}

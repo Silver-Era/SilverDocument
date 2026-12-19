@@ -1,7 +1,9 @@
 pub mod asset;
 pub mod book;
+pub mod bookmark;
 pub mod directory;
 pub mod document;
+pub mod file_chain;
 pub mod library;
 pub mod note;
 pub mod search;

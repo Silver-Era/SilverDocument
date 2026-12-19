@@ -172,3 +172,65 @@
   color: var(--color-muted);
   pointer-events: none;
 }
+
+.encrypt-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(20, 28, 38, 0.42);
+}
+
+.encrypt-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(400px, 92vw);
+  padding: 18px 20px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: 0 16px 48px rgba(20, 30, 45, 0.26);
+}
+
+.encrypt-dialog h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.encrypt-dialog-hint {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.encrypt-dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--color-ink-soft);
+  font-size: 12px;
+}
+
+.encrypt-dialog-field input {
+  padding: 7px 9px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  outline: none;
+}
+
+.encrypt-dialog-field input:focus {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
+}
+
+.encrypt-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}

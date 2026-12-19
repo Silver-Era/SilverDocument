@@ -2,6 +2,8 @@ use crate::domain::model::Directory;
 use crate::domain::validation::normalize_required_name;
 use crate::infra::error::AppError;
 use crate::infra::time::now_iso8601;
+use crate::services::bookmark_service;
+use crate::services::file_chain_service;
 use crate::services::library_service::LibrarySession;
 use crate::services::ordering::{
     apply_orders, build_order_map, container_children, ensure_directory_in_book,
@@ -152,15 +154,21 @@ pub fn delete_directory(session: &mut LibrarySession, id: &str) -> Result<(), Ap
             }
         }
     }
-    // 先删除子树内文档
+    // 先删除子树内文档并记录被删除的文档 ID
+    let mut deleted_document_ids = Vec::new();
     for document in &documents {
         if let Some(directory_id) = &document.directory_id {
             if directory_ids.contains(directory_id) {
                 session.store.delete_document(&book_id, &document.id)?;
                 session.index.remove_document(&document.id)?;
+                deleted_document_ids.push(document.id.clone());
             }
         }
     }
+    // 清理书籍内书签对已删除文档的挂载关系
+    bookmark_service::remove_document_mounts(session, &book_id, &deleted_document_ids)?;
+    // 清理书籍文件链中已删除文档对应的链项
+    file_chain_service::remove_document_items(session, &book_id, &deleted_document_ids)?;
     // 再删除目录元数据
     for directory_id in &directory_ids {
         session.store.delete_directory(&book_id, directory_id)?;

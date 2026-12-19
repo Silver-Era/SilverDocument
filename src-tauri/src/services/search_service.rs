@@ -1,11 +1,12 @@
 use crate::infra::error::AppError;
+use crate::services::bookmark_service;
 use crate::services::library_service::LibrarySession;
 use crate::storage::index::SearchRecord;
 
 // 检索结果最大返回条数
 const MAX_RESULTS: usize = 50;
 
-// 全文检索书籍、文档与小记
+// 全文检索书籍、文档、小记，或按书签检索文档
 pub fn search_query(
     session: &mut LibrarySession,
     keyword: &str,
@@ -20,11 +21,15 @@ pub fn search_query(
     let scope_value = scope.unwrap_or("all");
     if !matches!(
         scope_value,
-        "all" | "books" | "directories" | "documents" | "notes"
+        "all" | "books" | "directories" | "documents" | "notes" | "bookmarks"
     ) {
         return Err(AppError::Validation(format!(
             "未知检索范围：{scope_value}"
         )));
+    }
+    // 按书签检索挂载文档
+    if scope_value == "bookmarks" {
+        return bookmark_service::search_documents_by_bookmarks(session, trimmed);
     }
     let records = session.index.search(trimmed, MAX_RESULTS)?;
     let filtered = records

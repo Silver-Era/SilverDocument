@@ -1,0 +1,140 @@
+.chain-panel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding-right: 2px;
+}
+
+.chain-error {
+  margin: 0;
+  color: #a54545;
+  font-size: 12px;
+}
+
+.chain-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.chain-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 5px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: #fff;
+}
+
+.chain-index {
+  flex-shrink: 0;
+  width: 15px;
+  color: var(--color-muted);
+  font-size: 10px;
+  text-align: center;
+}
+
+.chain-item-main {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+  padding: 2px 3px;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chain-item-main:hover .chain-title {
+  color: var(--color-accent);
+  text-decoration: underline;
+}
+
+.chain-kind {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  color: #fff;
+  font-size: 10px;
+}
+
+.chain-kind-document {
+  background: var(--color-accent);
+}
+
+.chain-kind-attachment {
+  background: #b7791f;
+}
+
+.chain-item-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.chain-title {
+  overflow: hidden;
+  color: var(--color-ink);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chain-anchor {
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chain-item-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 1px;
+}
+
+.chain-mini-button {
+  width: 19px;
+  height: 19px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.chain-mini-button:hover:not(:disabled) {
+  border-color: var(--color-border);
+  background: var(--color-paper);
+  color: var(--color-accent);
+}
+
+.chain-add-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--color-border);
+}
+
+.chain-add-title {
+  font-size: 12px;
+}
+
+.chain-add-button {
+  padding: 5px 8px;
+  font-size: 12px;
+}

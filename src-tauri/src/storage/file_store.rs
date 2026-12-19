@@ -1,4 +1,6 @@
-use crate::domain::model::{AssetMeta, Book, Bookshelf, Directory, Document, Library, Note};
+use crate::domain::model::{
+    AssetMeta, Book, Bookmark, Bookshelf, Directory, Document, FileChain, Library, Note,
+};
 use crate::domain::validation::{ensure_supported_version, validate_document_content};
 use crate::infra::error::AppError;
 use crate::infra::id::validate_id;
@@ -298,6 +300,80 @@ impl FileStore {
         validate_id(document_id)?;
         let path = self.paths.document_file(book_id, document_id)?;
         remove_file_or_not_found(&path, &format!("文档不存在：{document_id}"))
+    }
+
+    // 保存书签定义
+    pub fn save_bookmark(&self, bookmark: &Bookmark) -> Result<(), AppError> {
+        ensure_supported_version(bookmark.schema_version, "书签")?;
+        validate_id(&bookmark.id)?;
+        validate_id(&bookmark.book_id)?;
+        let path = self.paths.bookmark_file(&bookmark.book_id, &bookmark.id)?;
+        write_json_atomic(&path, bookmark)
+    }
+
+    // 读取书籍内的单个书签定义
+    pub fn load_bookmark(&self, book_id: &str, bookmark_id: &str) -> Result<Bookmark, AppError> {
+        validate_id(book_id)?;
+        validate_id(bookmark_id)?;
+        let path = self.paths.bookmark_file(book_id, bookmark_id)?;
+        let bookmark: Bookmark = read_json(&path)?;
+        ensure_supported_version(bookmark.schema_version, "书签")?;
+        Ok(bookmark)
+    }
+
+    // 列出书籍内全部书签定义
+    pub fn list_bookmarks(&self, book_id: &str) -> Result<Vec<Bookmark>, AppError> {
+        validate_id(book_id)?;
+        let bookmarks_dir = self.paths.book_bookmarks_dir(book_id)?;
+        let mut bookmarks = Vec::new();
+        // 书签目录不存在视为空列表
+        let entries = match fs::read_dir(&bookmarks_dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(bookmarks),
+            Err(err) => return Err(AppError::io(&bookmarks_dir, err)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|err| AppError::io(&bookmarks_dir, err))?;
+            let path = entry.path();
+            // 仅处理 .json 书签文件
+            if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
+            }
+            let bookmark: Bookmark = read_json(&path)?;
+            ensure_supported_version(bookmark.schema_version, "书签")?;
+            bookmarks.push(bookmark);
+        }
+        bookmarks.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
+        Ok(bookmarks)
+    }
+
+    // 删除书签定义文件
+    pub fn delete_bookmark(&self, book_id: &str, bookmark_id: &str) -> Result<(), AppError> {
+        validate_id(book_id)?;
+        validate_id(bookmark_id)?;
+        let path = self.paths.bookmark_file(book_id, bookmark_id)?;
+        remove_file_or_not_found(&path, &format!("书签不存在：{bookmark_id}"))
+    }
+
+    // 保存书籍文件链
+    pub fn save_file_chain(&self, chain: &FileChain) -> Result<(), AppError> {
+        ensure_supported_version(chain.schema_version, "文件链")?;
+        validate_id(&chain.book_id)?;
+        let path = self.paths.file_chain_file(&chain.book_id)?;
+        write_json_atomic(&path, chain)
+    }
+
+    // 读取书籍文件链（文件尚未创建时返回空链）
+    pub fn load_file_chain(&self, book_id: &str) -> Result<FileChain, AppError> {
+        validate_id(book_id)?;
+        let path = self.paths.file_chain_file(book_id)?;
+        // 首次访问尚未建立文件链时返回空链
+        if !path.exists() {
+            return FileChain::empty(book_id);
+        }
+        let chain: FileChain = read_json(&path)?;
+        ensure_supported_version(chain.schema_version, "文件链")?;
+        Ok(chain)
     }
 
     // 保存小记

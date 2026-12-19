@@ -23,7 +23,7 @@ export default function SearchView({ on_open_result }: SearchViewProps) {
   const [keyword, set_keyword] = useState("");
   // 搜索范围
   const [scope, set_scope] = useState<
-    "all" | "books" | "directories" | "documents" | "notes"
+    "all" | "books" | "directories" | "documents" | "notes" | "bookmarks"
   >("all");
   // 检索结果
   const [results, set_results] = useState<SearchRecord[]>([]);
@@ -66,14 +66,24 @@ export default function SearchView({ on_open_result }: SearchViewProps) {
             if (event.key === "Enter")
               void handle_search();
           }}
-          placeholder="输入关键词检索书籍、文档与小记"
+          placeholder={
+            scope === "bookmarks"
+              ? "输入书签名称或标签关键词检索挂载文档"
+              : "输入关键词检索书籍、文档与小记"
+          }
           disabled={loading}
         />
         <select
           value={scope}
           onChange={(event) =>
             set_scope(
-              event.target.value as "all" | "books" | "directories" | "documents" | "notes",
+              event.target.value as
+                | "all"
+                | "books"
+                | "directories"
+                | "documents"
+                | "notes"
+                | "bookmarks",
             )
           }
           disabled={loading}
@@ -83,6 +93,7 @@ export default function SearchView({ on_open_result }: SearchViewProps) {
           <option value="directories">仅目录</option>
           <option value="documents">仅文档</option>
           <option value="notes">仅小记</option>
+          <option value="bookmarks">按书签</option>
         </select>
         <button
           type="button"
@@ -99,8 +110,10 @@ export default function SearchView({ on_open_result }: SearchViewProps) {
       <div className="search-results-panel">
         {!searched ? (
           <div className="empty-hint">
-            <h3>全文检索</h3>
-            <p>可检索书籍名称与简介、文档标题与正文、小记标题与正文。</p>
+            <h3>全文检索与书签检索</h3>
+            <p>
+              可检索书籍名称与简介、文档标题与正文、小记标题与正文；选择「按书签」可按书签名称或标签检索挂载文档。
+            </p>
           </div>
         ) : results.length === 0 ? (
           <div className="empty-hint">

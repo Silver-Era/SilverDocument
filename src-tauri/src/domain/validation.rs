@@ -95,3 +95,123 @@ pub fn validate_document_content(content: &Value) -> Result<(), AppError> {
 pub fn empty_document_content() -> Value {
     json!({ "type": "doc", "content": [{ "type": "paragraph" }] })
 }
+
+// 书签类型：普通标签书签与倒计时书签
+pub const BOOKMARK_KIND_TAG: &str = "tag";
+pub const BOOKMARK_KIND_COUNTDOWN: &str = "countdown";
+
+// 规范化书签类型
+pub fn normalize_bookmark_kind(raw: &str) -> Result<String, AppError> {
+    let trimmed = raw.trim();
+    // 仅支持普通标签与倒计时两种书签形式
+    if trimmed != BOOKMARK_KIND_TAG && trimmed != BOOKMARK_KIND_COUNTDOWN {
+        return Err(AppError::Validation(format!(
+            "未知书签类型：{raw}（仅支持 tag 或 countdown）"
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
+// 规范化书签标签组：去空白、去重并保留顺序
+pub fn normalize_bookmark_tags(raw: Vec<String>) -> Result<Vec<String>, AppError> {
+    let mut tags = Vec::new();
+    for item in raw {
+        let trimmed = item.trim();
+        // 跳过空标签
+        if trimmed.is_empty() {
+            continue;
+        }
+        // 单个标签长度受限
+        if trimmed.chars().count() > 50 {
+            return Err(AppError::Validation(
+                "书签标签长度不能超过 50 个字符".to_string(),
+            ));
+        }
+        ensure_no_control_chars(trimmed, "书签标签")?;
+        // 重复标签只保留首次出现
+        if !tags.iter().any(|existing| existing == trimmed) {
+            tags.push(trimmed.to_string());
+        }
+    }
+    // 标签数量受限
+    if tags.len() > 20 {
+        return Err(AppError::Validation(
+            "单个书签最多只能定义 20 个标签".to_string(),
+        ));
+    }
+    Ok(tags)
+}
+
+// 规范化书签颜色值（十六进制颜色或预置名称）
+pub fn normalize_bookmark_color(raw: &str) -> Result<String, AppError> {
+    let trimmed = raw.trim();
+    // 留空时使用默认主题色
+    if trimmed.is_empty() {
+        return Ok("#4f6b86".to_string());
+    }
+    let valid = trimmed.len() <= 32
+        && trimmed
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '#');
+    if !valid {
+        return Err(AppError::Validation(format!("书签颜色格式非法：{raw}")));
+    }
+    Ok(trimmed.to_string())
+}
+
+// 规范化书签说明文本
+pub fn normalize_bookmark_description(raw: &str) -> Result<String, AppError> {
+    let trimmed = raw.trim();
+    // 说明长度受限
+    if trimmed.chars().count() > 2000 {
+        return Err(AppError::Validation(
+            "书签说明长度不能超过 2000 个字符".to_string(),
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+// 校验并规范化书签时间字段（起止时间与截止时间）
+pub fn normalize_bookmark_times(
+    kind: &str,
+    start_at: Option<String>,
+    end_at: Option<String>,
+    deadline_at: Option<String>,
+) -> Result<(Option<String>, Option<String>, Option<String>), AppError> {
+    // 普通标签书签不保存时间字段
+    if kind == BOOKMARK_KIND_TAG {
+        return Ok((None, None, None));
+    }
+    let parse_time = |raw: Option<String>, field: &str| -> Result<chrono::DateTime<chrono::Utc>, AppError> {
+        let value = raw.unwrap_or_default();
+        let trimmed = value.trim();
+        // 倒计时书签必须提供完整时间
+        if trimmed.is_empty() {
+            return Err(AppError::Validation(format!(
+                "倒计时书签缺少{field}"
+            )));
+        }
+        chrono::DateTime::parse_from_rfc3339(trimmed)
+            .map(|time| time.with_timezone(&chrono::Utc))
+            .map_err(|_| AppError::Validation(format!("{field}格式非法：{trimmed}")))
+    };
+    let start = parse_time(start_at, "开始时间")?;
+    let end = parse_time(end_at, "结束时间")?;
+    let deadline = parse_time(deadline_at, "截止时间")?;
+    // 开始时间不得晚于结束时间
+    if start > end {
+        return Err(AppError::Validation(
+            "倒计时书签开始时间不能晚于结束时间".to_string(),
+        ));
+    }
+    // 开始时间不得晚于截止时间
+    if start > deadline {
+        return Err(AppError::Validation(
+            "倒计时书签开始时间不能晚于截止时间".to_string(),
+        ));
+    }
+    let format = |time: chrono::DateTime<chrono::Utc>| {
+        time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    };
+    Ok((Some(format(start)), Some(format(end)), Some(format(deadline))))
+}

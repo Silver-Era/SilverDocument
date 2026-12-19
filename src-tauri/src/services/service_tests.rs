@@ -2,8 +2,8 @@ use crate::domain::model::{Book, Note};
 use crate::infra::error::AppError;
 use crate::services::library_service::{self, AppState, LibraryInfo, LibrarySession};
 use crate::services::{
-    asset_service, book_service, directory_service, document_service, note_service, search_service,
-    shelf_service,
+    asset_service, book_service, bookmark_service, directory_service, document_service,
+    file_chain_service, note_service, search_service, shelf_service,
 };
 use crate::storage::file_store::FileStore;
 use serde_json::json;
@@ -916,4 +916,343 @@ fn create_library_rejects_invalid_name_and_existing_root() {
         library_service::create_library(&state, &root_text, "重复库"),
         "conflict",
     );
+}
+
+#[test]
+fn remove_recent_libraries_supports_single_and_batch() {
+    let (dir, state) = temp_state();
+    let first_root = dir.path().join("first");
+    let second_root = dir.path().join("second");
+    let third_root = dir.path().join("third");
+    let first_text = first_root.to_string_lossy().into_owned();
+    let second_text = second_root.to_string_lossy().into_owned();
+    let third_text = third_root.to_string_lossy().into_owned();
+    library_service::create_library(&state, &first_text, "第一库").expect("创建第一库失败");
+    library_service::close_library(&state).expect("关闭失败");
+    library_service::create_library(&state, &second_text, "第二库").expect("创建第二库失败");
+    library_service::close_library(&state).expect("关闭失败");
+    library_service::create_library(&state, &third_text, "第三库").expect("创建第三库失败");
+    let recent = library_service::recent_libraries(&state).expect("读取最近列表失败");
+    assert_eq!(recent.len(), 3);
+
+    // 单条删除
+    let after_single = library_service::remove_recent_libraries(&state, vec![second_text.clone()])
+        .expect("单条删除失败");
+    assert_eq!(
+        after_single.iter().map(|entry| entry.root.as_str()).collect::<Vec<_>>(),
+        vec![third_text.as_str(), first_text.as_str()]
+    );
+    // 批量删除
+    let after_batch = library_service::remove_recent_libraries(&state, vec![
+        first_text.clone(),
+        third_text.clone(),
+    ])
+    .expect("批量删除失败");
+    assert!(after_batch.is_empty());
+    // 删除不存在的记录保持空列表
+    let still_empty = library_service::remove_recent_libraries(&state, vec!["不存在".to_string()])
+        .expect("删除不存在记录失败");
+    assert!(still_empty.is_empty());
+    // 原始文件不被删除
+    assert!(first_root.exists());
+    assert!(third_root.exists());
+}
+
+#[test]
+fn bookmark_lifecycle_mount_search_and_cleanup() {
+    let (dir, state) = temp_state();
+    create_library_in(dir.path(), &state);
+    let (book_id, other_book_id, doc_a, doc_b, other_doc) = state
+        .with_session(|session| {
+            let book = book_service::create_book(session, "书签书")?;
+            let other_book = book_service::create_book(session, "另一本书")?;
+            let doc_a = document_service::create_document(session, &book.id, None, "文档甲")?;
+            let doc_b = document_service::create_document(session, &book.id, None, "文档乙")?;
+            let other_doc =
+                document_service::create_document(session, &other_book.id, None, "他书文档")?;
+            Ok((book.id, other_book.id, doc_a.id, doc_b.id, other_doc.id))
+        })
+        .expect("准备数据失败");
+
+    // 创建普通标签书签
+    let tag_bookmark = state
+        .with_session(|session| {
+            bookmark_service::create_bookmark(
+                session,
+                &book_id,
+                "紧急待办",
+                vec!["紧急".to_string(), "待办".to_string(), "紧急".to_string()],
+                Some("#c45c5c".to_string()),
+                Some("tag".to_string()),
+                Some("标签书签说明".to_string()),
+                None,
+                None,
+                None,
+            )
+        })
+        .expect("创建标签书签失败");
+    assert_eq!(tag_bookmark.tags, vec!["紧急", "待办"]);
+    assert!(tag_bookmark.start_at.is_none());
+
+    // 倒计时书签缺少必要时间时应拒绝
+    assert_error_code(
+        state.with_session(|session| {
+            bookmark_service::create_bookmark(
+                session,
+                &book_id,
+                "缺少时间",
+                vec![],
+                None,
+                Some("countdown".to_string()),
+                None,
+                Some("2026-12-20T08:00:00Z".to_string()),
+                None,
+                None,
+            )
+        }),
+        "validation",
+    );
+    // 开始时间晚于结束时间应拒绝
+    assert_error_code(
+        state.with_session(|session| {
+            bookmark_service::create_bookmark(
+                session,
+                &book_id,
+                "时间倒置",
+                vec![],
+                None,
+                Some("countdown".to_string()),
+                None,
+                Some("2026-12-22T08:00:00Z".to_string()),
+                Some("2026-12-21T08:00:00Z".to_string()),
+                Some("2026-12-23T08:00:00Z".to_string()),
+            )
+        }),
+        "validation",
+    );
+    // 创建倒计时书签
+    let countdown_bookmark = state
+        .with_session(|session| {
+            bookmark_service::create_bookmark(
+                session,
+                &book_id,
+                "资产生成冲刺",
+                vec!["冲刺".to_string(), "截止".to_string()],
+                Some("#4f6b86".to_string()),
+                Some("countdown".to_string()),
+                None,
+                Some("2026-12-20T00:00:00+08:00".to_string()),
+                Some("2026-12-25T00:00:00+08:00".to_string()),
+                Some("2026-12-31T23:59:59+08:00".to_string()),
+            )
+        })
+        .expect("创建倒计时书签失败");
+    assert_eq!(countdown_bookmark.kind, "countdown");
+    assert_eq!(
+        countdown_bookmark.start_at.as_deref(),
+        Some("2026-12-19T16:00:00Z")
+    );
+
+    // 挂载到两篇文档
+    let mounted = state
+        .with_session(|session| {
+            bookmark_service::set_bookmark_documents(
+                session,
+                &tag_bookmark.id,
+                vec![doc_a.clone(), doc_b.clone(), doc_a.clone()],
+            )
+        })
+        .expect("挂载文档失败");
+    assert_eq!(mounted.document_ids, vec![doc_a.clone(), doc_b.clone()]);
+    // 跨书文档不允许挂载
+    assert_error_code(
+        state.with_session(|session| {
+            bookmark_service::set_bookmark_documents(session, &tag_bookmark.id, vec![other_doc.clone()])
+        }),
+        "validation",
+    );
+
+    // 按标签或名称检索文档
+    let by_tag = state
+        .with_session(|session| search_service::search_query(session, "紧急", Some("bookmarks")))
+        .expect("按标签检索失败");
+    assert_eq!(by_tag.len(), 2);
+    assert!(by_tag.iter().all(|record| record.kind == "document"));
+    assert!(by_tag[0].snippet.contains("紧急待办"));
+    let by_name = state
+        .with_session(|session| search_service::search_query(session, "资产生成", Some("bookmarks")))
+        .expect("按名称检索失败");
+    assert!(by_name.is_empty());
+
+    // 更新书签名称与颜色
+    let updated = state
+        .with_session(|session| {
+            bookmark_service::update_bookmark(
+                session,
+                &tag_bookmark.id,
+                bookmark_service::BookmarkPatch {
+                    name: Some("重要事项".to_string()),
+                    color: Some("#2f7d5b".to_string()),
+                    ..Default::default()
+                },
+            )
+        })
+        .expect("更新书签失败");
+    assert_eq!(updated.name, "重要事项");
+    assert_eq!(updated.color, "#2f7d5b");
+    assert_eq!(updated.tags, vec!["紧急", "待办"]);
+
+    // 删除文档后自动清理挂载关系
+    state
+        .with_session(|session| document_service::delete_document(session, &doc_a))
+        .expect("删除文档失败");
+    let bookmarks = state
+        .with_session(|session| bookmark_service::list_bookmarks(session, &book_id))
+        .expect("列出书签失败");
+    let tag_after_delete = bookmarks
+        .iter()
+        .find(|bookmark| bookmark.id == tag_bookmark.id)
+        .expect("应保留标签书签");
+    assert_eq!(tag_after_delete.document_ids, vec![doc_b.clone()]);
+
+    // 跨书移动文档后从原书籍书签中移除
+    let moved = state
+        .with_session(|session| {
+            document_service::move_document(session, &doc_b, &other_book_id, None, 0)
+        })
+        .expect("跨书移动失败");
+    assert_eq!(moved.book_id, other_book_id);
+    let bookmarks = state
+        .with_session(|session| bookmark_service::list_bookmarks(session, &book_id))
+        .expect("列出书签失败");
+    let tag_after_move = bookmarks
+        .iter()
+        .find(|bookmark| bookmark.id == tag_bookmark.id)
+        .expect("应保留标签书签");
+    assert!(tag_after_move.document_ids.is_empty());
+
+    // 删除书签
+    state
+        .with_session(|session| bookmark_service::delete_bookmark(session, &tag_bookmark.id))
+        .expect("删除书签失败");
+    let remaining = state
+        .with_session(|session| bookmark_service::list_bookmarks(session, &book_id))
+        .expect("列出书签失败");
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, countdown_bookmark.id);
+}
+
+#[test]
+fn file_chain_items_add_move_remove_and_cleanup() {
+    let (dir, state) = temp_state();
+    create_library_in(dir.path(), &state);
+    let media_path = dir.path().join("sample.txt");
+    fs::write(&media_path, "示例媒体文本").expect("写入示例文件失败");
+    let media_path_text = media_path.to_string_lossy().into_owned();
+    let (book_id, other_book_id, doc_a, doc_b, asset) = state
+        .with_session(|session| {
+            let book = book_service::create_book(session, "文件链书")?;
+            let other_book = book_service::create_book(session, "目标书")?;
+            let doc_a = document_service::create_document(session, &book.id, None, "文档甲")?;
+            let doc_b = document_service::create_document(session, &book.id, None, "文档乙")?;
+            let asset = asset_service::import_asset(session, &media_path_text)?;
+            // 在文档甲正文中引用附件，供书籍附件列表查询
+            let content = json!({
+                "type": "doc",
+                "content": [
+                    { "type": "paragraph", "content": [{ "type": "text", "text": "正文" }] },
+                    { "type": "attachment", "attrs": {
+                        "hash": asset.hash,
+                        "name": asset.original_name,
+                        "mime": asset.mime,
+                        "size": asset.size,
+                        "ext": asset.ext
+                    }}
+                ]
+            });
+            document_service::save_document(session, &doc_a.id, None, content)?;
+            Ok((book.id, other_book.id, doc_a.id, doc_b.id, asset))
+        })
+        .expect("准备数据失败");
+
+    // 初始文件链为空
+    let empty = state
+        .with_session(|session| file_chain_service::get_file_chain(session, &book_id))
+        .expect("读取文件链失败");
+    assert!(empty.items.is_empty());
+
+    // 依次添加两个文档链项（一个带锚点）与一个附件链项
+    state
+        .with_session(|session| {
+            file_chain_service::add_document_item(
+                session,
+                &book_id,
+                &doc_a,
+                Some("  章节一  ".to_string()),
+            )
+        })
+        .expect("添加文档链项失败");
+    state
+        .with_session(|session| file_chain_service::add_document_item(session, &book_id, &doc_b, None))
+        .expect("添加文档链项失败");
+    let chain = state
+        .with_session(|session| {
+            file_chain_service::add_attachment_item(
+                session,
+                &book_id,
+                &asset.hash,
+                Some("播放素材".to_string()),
+            )
+        })
+        .expect("添加附件链项失败");
+    assert_eq!(chain.items.len(), 3);
+    assert_eq!(chain.items[0].anchor.as_deref(), Some("章节一"));
+    assert_eq!(chain.items[2].title, "播放素材");
+    assert_eq!(chain.items[2].kind, "attachment");
+    assert_eq!(chain.items[2].asset_mime.as_deref(), Some(asset.mime.as_str()));
+
+    // 书内附件列应包含引用的附件
+    let book_assets = state
+        .with_session(|session| asset_service::list_book_assets(session, &book_id))
+        .expect("列出书内附件失败");
+    assert_eq!(book_assets.len(), 1);
+    assert_eq!(book_assets[0].hash, asset.hash);
+
+    // 将文档乙链项移动到首位
+    let moved = state
+        .with_session(|session| {
+            file_chain_service::move_item(session, &book_id, &chain.items[1].id, 0)
+        })
+        .expect("移动链项失败");
+    assert_eq!(moved.items[0].document_id.as_deref(), Some(doc_b.as_str()));
+
+    // 移除附件链项
+    let removed = state
+        .with_session(|session| {
+            file_chain_service::remove_item(session, &book_id, &chain.items[2].id)
+        })
+        .expect("移除链项失败");
+    assert_eq!(removed.items.len(), 2);
+    assert!(removed.items.iter().all(|item| item.kind == "document"));
+
+    // 跨书移动文档甲后自动清理原书籍链项
+    state
+        .with_session(|session| {
+            document_service::move_document(session, &doc_a, &other_book_id, None, 0)
+        })
+        .expect("跨书移动失败");
+    let after_move = state
+        .with_session(|session| file_chain_service::get_file_chain(session, &book_id))
+        .expect("读取文件链失败");
+    assert_eq!(after_move.items.len(), 1);
+    assert_eq!(after_move.items[0].document_id.as_deref(), Some(doc_b.as_str()));
+
+    // 删除文档乙后文件链清空
+    state
+        .with_session(|session| document_service::delete_document(session, &doc_b))
+        .expect("删除文档失败");
+    let after_delete = state
+        .with_session(|session| file_chain_service::get_file_chain(session, &book_id))
+        .expect("读取文件链失败");
+    assert!(after_delete.items.is_empty());
 }

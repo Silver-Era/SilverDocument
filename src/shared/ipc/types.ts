@@ -90,6 +90,48 @@ export interface DocumentSummary {
   updated_at: string;
 }
 
+// 书籍级书签定义
+export interface Bookmark {
+  schema_version: number;
+  id: string;
+  book_id: string;
+  name: string;
+  tags: string[];
+  color: string;
+  kind: "tag" | "countdown" | string;
+  description: string;
+  start_at: string | null;
+  end_at: string | null;
+  deadline_at: string | null;
+  document_ids: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+// 文件链链项
+export interface FileChainItem {
+  id: string;
+  kind: "document" | "attachment" | string;
+  title: string;
+  document_id: string | null;
+  anchor: string | null;
+  asset_hash: string | null;
+  asset_name: string | null;
+  asset_mime: string | null;
+  asset_size: number | null;
+  asset_ext: string | null;
+  created_at: string;
+}
+
+// 书籍级文件链
+export interface FileChain {
+  schema_version: number;
+  book_id: string;
+  items: FileChainItem[];
+  created_at: string;
+  updated_at: string;
+}
+
 // 小记
 export interface NoteRecord {
   schema_version: number;

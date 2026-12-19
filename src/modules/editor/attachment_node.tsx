@@ -1,6 +1,6 @@
 import { Node, mergeAttributes } from "@tiptap/core";
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { build_asset_url } from "../../shared/utils/asset";
 import { format_size } from "../../shared/utils/format";
 import "./attachment_node.css";
 
@@ -11,14 +11,6 @@ interface AttachmentAttrs {
   mime: string;
   size: number;
   ext: string;
-}
-
-// 生成附件自定义协议地址
-function build_asset_url(hash: string): string {
-  // 浏览器预览环境无 Tauri 内部 API 时返回空串
-  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window))
-    return "";
-  return convertFileSrc(hash, "silverasset");
 }
 
 // 附件节点视图：根据 MIME 渲染音频、视频、图片或文件卡片

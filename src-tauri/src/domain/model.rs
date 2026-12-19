@@ -1,6 +1,7 @@
 use crate::domain::validation::{
-    empty_document_content, normalize_optional_title, normalize_required_name, validate_hash,
-    CURRENT_SCHEMA_VERSION,
+    empty_document_content, normalize_bookmark_color, normalize_bookmark_description,
+    normalize_bookmark_kind, normalize_bookmark_tags, normalize_bookmark_times,
+    normalize_optional_title, normalize_required_name, validate_hash, CURRENT_SCHEMA_VERSION,
 };
 use crate::infra::error::AppError;
 use crate::infra::id::{new_id, validate_id};
@@ -228,6 +229,165 @@ impl Note {
             tags: Vec::new(),
             created_at: now.clone(),
             updated_at: now,
+        })
+    }
+}
+
+// 书籍级书签定义（可挂载到本书多篇文档）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Bookmark {
+    pub schema_version: u32,
+    pub id: String,
+    pub book_id: String,
+    pub name: String,
+    pub tags: Vec<String>,
+    pub color: String,
+    pub kind: String,
+    pub description: String,
+    #[serde(default)]
+    pub start_at: Option<String>,
+    #[serde(default)]
+    pub end_at: Option<String>,
+    #[serde(default)]
+    pub deadline_at: Option<String>,
+    #[serde(default)]
+    pub document_ids: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl Bookmark {
+    // 创建新的书籍级书签定义
+    pub fn new(
+        book_id: &str,
+        name: &str,
+        tags: Vec<String>,
+        color: &str,
+        kind: &str,
+        description: &str,
+        start_at: Option<String>,
+        end_at: Option<String>,
+        deadline_at: Option<String>,
+    ) -> Result<Self, AppError> {
+        validate_id(book_id)?;
+        let normalized_kind = normalize_bookmark_kind(kind)?;
+        let normalized_times =
+            normalize_bookmark_times(&normalized_kind, start_at, end_at, deadline_at)?;
+        let now = now_iso8601();
+        Ok(Self {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            id: new_id(),
+            book_id: book_id.to_string(),
+            name: normalize_required_name(name, "书签名称")?,
+            tags: normalize_bookmark_tags(tags)?,
+            color: normalize_bookmark_color(color)?,
+            kind: normalized_kind,
+            description: normalize_bookmark_description(description)?,
+            start_at: normalized_times.0,
+            end_at: normalized_times.1,
+            deadline_at: normalized_times.2,
+            document_ids: Vec::new(),
+            created_at: now.clone(),
+            updated_at: now,
+        })
+    }
+}
+
+// 书籍级文件链（有序链项集合）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileChain {
+    pub schema_version: u32,
+    pub book_id: String,
+    #[serde(default)]
+    pub items: Vec<FileChainItem>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl FileChain {
+    // 创建空文件链
+    pub fn empty(book_id: &str) -> Result<Self, AppError> {
+        validate_id(book_id)?;
+        let now = now_iso8601();
+        Ok(Self {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            book_id: book_id.to_string(),
+            items: Vec::new(),
+            created_at: now.clone(),
+            updated_at: now,
+        })
+    }
+}
+
+// 文件链链项（书内文档或附件）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileChainItem {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    #[serde(default)]
+    pub document_id: Option<String>,
+    #[serde(default)]
+    pub anchor: Option<String>,
+    #[serde(default)]
+    pub asset_hash: Option<String>,
+    #[serde(default)]
+    pub asset_name: Option<String>,
+    #[serde(default)]
+    pub asset_mime: Option<String>,
+    #[serde(default)]
+    pub asset_size: Option<u64>,
+    #[serde(default)]
+    pub asset_ext: Option<String>,
+    pub created_at: String,
+}
+
+impl FileChainItem {
+    // 由书内文档构造链项（可带标题锚点）
+    pub fn from_document(document: &Document, anchor: Option<String>) -> Result<Self, AppError> {
+        let normalized_anchor = anchor
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        Ok(Self {
+            id: new_id(),
+            kind: "document".to_string(),
+            title: document.title.clone(),
+            document_id: Some(document.id.clone()),
+            anchor: normalized_anchor,
+            asset_hash: None,
+            asset_name: None,
+            asset_mime: None,
+            asset_size: None,
+            asset_ext: None,
+            created_at: now_iso8601(),
+        })
+    }
+
+    // 由附件元数据构造链项
+    pub fn from_asset(meta: &AssetMeta, title: Option<String>) -> Result<Self, AppError> {
+        let custom_title = title.unwrap_or_default();
+        let trimmed = custom_title.trim();
+        let final_title = if trimmed.is_empty() {
+            meta.original_name.clone()
+        } else {
+            normalize_optional_title(trimmed, "链项名称")?
+        };
+        Ok(Self {
+            id: new_id(),
+            kind: "attachment".to_string(),
+            title: if final_title.is_empty() {
+                meta.original_name.clone()
+            } else {
+                final_title
+            },
+            document_id: None,
+            anchor: None,
+            asset_hash: Some(meta.hash.clone()),
+            asset_name: Some(meta.original_name.clone()),
+            asset_mime: Some(meta.mime.clone()),
+            asset_size: Some(meta.size),
+            asset_ext: Some(meta.ext.clone()),
+            created_at: now_iso8601(),
         })
     }
 }

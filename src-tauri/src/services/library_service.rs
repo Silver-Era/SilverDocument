@@ -201,6 +201,19 @@ pub fn recent_libraries(state: &AppState) -> Result<Vec<RecentEntry>, AppError> 
     read_recent(state.recent_file())
 }
 
+// 移除最近打开的文档库记录（支持单条与批量）
+pub fn remove_recent_libraries(
+    state: &AppState,
+    roots: Vec<String>,
+) -> Result<Vec<RecentEntry>, AppError> {
+    let path = state.recent_file();
+    let mut entries = read_recent(path)?;
+    // 过滤掉待移除的根目录记录
+    entries.retain(|entry| !roots.iter().any(|root| root == &entry.root));
+    write_json_atomic(path, &entries)?;
+    Ok(entries)
+}
+
 // 获取文档库独占锁（进程退出或会话关闭时自动释放）
 fn acquire_library_lock(path: &Path) -> Result<File, AppError> {
     let file = OpenOptions::new()

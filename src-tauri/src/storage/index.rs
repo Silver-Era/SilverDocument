@@ -678,6 +678,28 @@ impl IndexStore {
         Ok(hashes)
     }
 
+    // 查询书籍内文档引用的全部附件哈希
+    pub fn book_asset_hashes(&self, book_id: &str) -> Result<Vec<String>, AppError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT DISTINCT document_assets.asset_hash
+                 FROM document_assets
+                 JOIN documents ON documents.id = document_assets.document_id
+                 WHERE documents.book_id = ?1
+                 ORDER BY document_assets.asset_hash",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map(params![book_id], |row| row.get::<_, String>(0))
+            .map_err(db_err)?;
+        let mut hashes = Vec::new();
+        for row in rows {
+            hashes.push(row.map_err(db_err)?);
+        }
+        Ok(hashes)
+    }
+
     // 查询引用指定附件的文档 ID
     pub fn document_ids_by_asset(&self, asset_hash: &str) -> Result<Vec<String>, AppError> {
         let mut stmt = self

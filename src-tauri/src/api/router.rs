@@ -1,8 +1,8 @@
 use crate::infra::error::AppError;
 use crate::services::library_service::AppState;
 use crate::services::{
-    asset_service, book_service, directory_service, document_service, library_service,
-    note_service, search_service, shelf_service,
+    asset_service, book_service, bookmark_service, directory_service, document_service,
+    file_chain_service, library_service, note_service, search_service, shelf_service,
 };
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -144,6 +144,17 @@ fn string_array(map: &Map<String, Value>, key: &str) -> Result<Vec<String>, ApiR
     }
 }
 
+// 读取可选字符串数组字段
+fn optional_string_array(
+    map: &Map<String, Value>,
+    key: &str,
+) -> Result<Option<Vec<String>>, ApiResponse> {
+    match map.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(_) => string_array(map, key).map(Some),
+    }
+}
+
 // 读取必填非负整数索引字段
 fn required_index(map: &Map<String, Value>, key: &str) -> Result<usize, ApiResponse> {
     match map.get(key).and_then(Value::as_u64) {
@@ -215,6 +226,15 @@ pub fn dispatch(
         ("GET", ["library", "recent"]) => {
             service_result(library_service::recent_libraries(state))
         }
+        ("POST", ["library", "recent", "remove"]) => match body_object(body) {
+            Ok(map) => match string_array(&map, "roots") {
+                Ok(roots) => {
+                    service_result(library_service::remove_recent_libraries(state, roots))
+                }
+                Err(err) => err,
+            },
+            Err(err) => err,
+        },
 
         // 书架
         ("GET", ["shelves"]) => {
@@ -299,6 +319,120 @@ pub fn dispatch(
         ("DELETE", ["books", id]) => service_result(
             state.with_session(|session| book_service::delete_book(session, id))
                 .map(|_| Value::Null),
+        ),
+
+        // 书籍级书签
+        ("GET", ["books", book_id, "bookmarks"]) => service_result(
+            state.with_session(|session| bookmark_service::list_bookmarks(session, book_id)),
+        ),
+        ("POST", ["bookmarks"]) => match body_object(body) {
+            Ok(map) => {
+                let response: Result<ApiResponse, ApiResponse> = (|| {
+                    let book_id = required_str(&map, "book_id")?;
+                    let name = required_str(&map, "name")?;
+                    let tags = optional_string_array(&map, "tags")?.unwrap_or_default();
+                    let color = optional_str(&map, "color")?;
+                    let kind = optional_str(&map, "kind")?;
+                    let description = optional_str(&map, "description")?;
+                    let start_at = optional_str(&map, "start_at")?;
+                    let end_at = optional_str(&map, "end_at")?;
+                    let deadline_at = optional_str(&map, "deadline_at")?;
+                    Ok(service_result(state.with_session(|session| {
+                        bookmark_service::create_bookmark(
+                            session,
+                            &book_id,
+                            &name,
+                            tags,
+                            color,
+                            kind,
+                            description,
+                            start_at,
+                            end_at,
+                            deadline_at,
+                        )
+                    })))
+                })();
+                response.unwrap_or_else(|err| err)
+            }
+            Err(err) => err,
+        },
+        ("PATCH" | "PUT", ["bookmarks", id]) => match body_object(body) {
+            Ok(map) => {
+                let response: Result<ApiResponse, ApiResponse> = (|| {
+                    let patch = bookmark_service::BookmarkPatch {
+                        name: optional_str(&map, "name")?,
+                        tags: optional_string_array(&map, "tags")?,
+                        color: optional_str(&map, "color")?,
+                        kind: optional_str(&map, "kind")?,
+                        description: optional_str(&map, "description")?,
+                        start_at: optional_str(&map, "start_at")?,
+                        end_at: optional_str(&map, "end_at")?,
+                        deadline_at: optional_str(&map, "deadline_at")?,
+                    };
+                    Ok(service_result(state.with_session(|session| {
+                        bookmark_service::update_bookmark(session, id, patch)
+                    })))
+                })();
+                response.unwrap_or_else(|err| err)
+            }
+            Err(err) => err,
+        },
+        ("DELETE", ["bookmarks", id]) => service_result(
+            state
+                .with_session(|session| bookmark_service::delete_bookmark(session, id))
+                .map(|_| Value::Null),
+        ),
+        ("PUT", ["bookmarks", id, "documents"]) => match body_object(body) {
+            Ok(map) => match string_array(&map, "document_ids") {
+                Ok(document_ids) => service_result(state.with_session(|session| {
+                    bookmark_service::set_bookmark_documents(session, id, document_ids)
+                })),
+                Err(err) => err,
+            },
+            Err(err) => err,
+        },
+
+        // 书籍级文件链
+        ("GET", ["books", book_id, "file-chain"]) => service_result(
+            state.with_session(|session| file_chain_service::get_file_chain(session, book_id)),
+        ),
+        ("POST", ["books", book_id, "file-chain", "documents"]) => match body_object(body) {
+            Ok(map) => match (required_str(&map, "document_id"), optional_str(&map, "anchor")) {
+                (Ok(document_id), Ok(anchor)) => service_result(state.with_session(|session| {
+                    file_chain_service::add_document_item(session, book_id, &document_id, anchor)
+                })),
+                (Err(err), _) | (_, Err(err)) => err,
+            },
+            Err(err) => err,
+        },
+        ("POST", ["books", book_id, "file-chain", "attachments"]) => match body_object(body) {
+            Ok(map) => match (
+                required_str(&map, "asset_hash"),
+                optional_str(&map, "title"),
+            ) {
+                (Ok(asset_hash), Ok(title)) => service_result(state.with_session(|session| {
+                    file_chain_service::add_attachment_item(session, book_id, &asset_hash, title)
+                })),
+                (Err(err), _) | (_, Err(err)) => err,
+            },
+            Err(err) => err,
+        },
+        ("DELETE", ["books", book_id, "file-chain", "items", item_id]) => service_result(
+            state.with_session(|session| {
+                file_chain_service::remove_item(session, book_id, item_id)
+            }),
+        ),
+        ("POST", ["books", book_id, "file-chain", "move"]) => match body_object(body) {
+            Ok(map) => match (required_str(&map, "item_id"), required_index(&map, "index")) {
+                (Ok(item_id), Ok(index)) => service_result(state.with_session(|session| {
+                    file_chain_service::move_item(session, book_id, &item_id, index)
+                })),
+                (Err(err), _) | (_, Err(err)) => err,
+            },
+            Err(err) => err,
+        },
+        ("GET", ["books", book_id, "assets"]) => service_result(
+            state.with_session(|session| asset_service::list_book_assets(session, book_id)),
         ),
 
         // 目录

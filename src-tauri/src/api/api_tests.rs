@@ -342,6 +342,236 @@ fn raw_http_request(port: u16, request_text: &str) -> (u16, String) {
 }
 
 #[test]
+fn dispatch_recent_remove_deletes_single_and_batch_entries() {
+    let (dir, state) = temp_state();
+    let first_root = dir.path().join("first");
+    let second_root = dir.path().join("second");
+    let first_text = first_root.to_string_lossy().into_owned();
+    let second_text = second_root.to_string_lossy().into_owned();
+    for (root, name) in [(&first_root, "第一库"), (&second_root, "第二库")] {
+        let root_text = root.to_string_lossy().into_owned();
+        assert_ok(dispatch(
+            &state,
+            "POST",
+            "/api/v1/library/create",
+            "",
+            json!({ "root": root_text, "name": name }).to_string().as_bytes(),
+        ));
+        assert_ok(dispatch(&state, "POST", "/api/v1/library/close", "", b""));
+    }
+    let recent = assert_ok(dispatch(&state, "GET", "/api/v1/library/recent", "", b""));
+    assert_eq!(recent.as_array().expect("应返回数组").len(), 2);
+
+    // 单条删除
+    let after_single = assert_ok(dispatch(
+        &state,
+        "POST",
+        "/api/v1/library/recent/remove",
+        "",
+        json!({ "roots": [second_text] }).to_string().as_bytes(),
+    ));
+    assert_eq!(after_single.as_array().expect("应返回数组").len(), 1);
+    assert_eq!(after_single[0]["root"], json!(first_text));
+    // 批量删除剩余项
+    let after_all = assert_ok(dispatch(
+        &state,
+        "POST",
+        "/api/v1/library/recent/remove",
+        "",
+        json!({ "roots": [first_text] }).to_string().as_bytes(),
+    ));
+    assert!(after_all.as_array().expect("应返回数组").is_empty());
+}
+
+#[test]
+fn dispatch_bookmark_lifecycle_and_bookmark_search() {
+    let (dir, state) = temp_state();
+    let root = dir.path().join("library");
+    let root_text = root.to_string_lossy().into_owned();
+    assert_ok(dispatch(
+        &state,
+        "POST",
+        "/api/v1/library/create",
+        "",
+        json!({ "root": root_text, "name": "书签库" }).to_string().as_bytes(),
+    ));
+    let book = assert_ok(dispatch(
+        &state,
+        "POST",
+        "/api/v1/books",
+        "",
+        r#"{"name":"书签书"}"#.as_bytes(),
+    ));
+    let book_id = book["id"].as_str().expect("缺少书籍 ID").to_string();
+    let document = assert_ok(dispatch(
+        &state,
+        "POST",
+        "/api/v1/documents",
+        "",
+        json!({ "book_id": book_id, "title": "书签文档" }).to_string().as_bytes(),
+    ));
+    let document_id = document["id"].as_str().expect("缺少文档 ID").to_string();
+
+    // 创建倒计时书签
+    let bookmark = assert_ok(dispatch(
+        &state,
+        "POST",
+        "/api/v1/bookmarks",
+        "",
+        json!({
+            "book_id": book_id,
+            "name": "冲刺",
+            "tags": ["紧急", "交付"],
+            "color": "#c45c5c",
+            "kind": "countdown",
+            "start_at": "2026-12-20T00:00:00+08:00",
+            "end_at": "2026-12-25T00:00:00+08:00",
+            "deadline_at": "2026-12-31T23:59:59+08:00"
+        })
+        .to_string()
+        .as_bytes(),
+    ));
+    let bookmark_id = bookmark["id"].as_str().expect("缺少书签 ID").to_string();
+    assert_eq!(bookmark["kind"], "countdown");
+
+    // 挂载文档并列出
+    let mounted = assert_ok(dispatch(
+        &state,
+        "PUT",
+        &format!("/api/v1/bookmarks/{bookmark_id}/documents"),
+        "",
+        json!({ "document_ids": [document_id] }).to_string().as_bytes(),
+    ));
+    assert_eq!(mounted["document_ids"], json!([document_id]));
+    let listed = assert_ok(dispatch(
+        &state,
+        "GET",
+        &format!("/api/v1/books/{book_id}/bookmarks"),
+        "",
+        b"",
+    ));
+    assert_eq!(listed.as_array().expect("应返回数组").len(), 1);
+
+    // 按书签标签检索文档
+    let found = assert_ok(dispatch(
+        &state,
+        "POST",
+        "/api/v1/search",
+        "",
+        json!({ "keyword": "交付", "scope": "bookmarks" }).to_string().as_bytes(),
+    ));
+    let records = found.as_array().expect("应返回数组");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0]["id"], json!(document_id));
+    assert!(records[0]["snippet"].as_str().expect("缺少摘要").contains("冲刺"));
+
+    // 更新书签与删除
+    let updated = assert_ok(dispatch(
+        &state,
+        "PATCH",
+        &format!("/api/v1/bookmarks/{bookmark_id}"),
+        "",
+        json!({ "name": "新名称", "color": "#2f7d5b" }).to_string().as_bytes(),
+    ));
+    assert_eq!(updated["name"], "新名称");
+    assert_ok(dispatch(
+        &state,
+        "DELETE",
+        &format!("/api/v1/bookmarks/{bookmark_id}"),
+        "",
+        b"",
+    ));
+    let listed_after = assert_ok(dispatch(
+        &state,
+        "GET",
+        &format!("/api/v1/books/{book_id}/bookmarks"),
+        "",
+        b"",
+    ));
+    assert!(listed_after.as_array().expect("应返回数组").is_empty());
+}
+
+#[test]
+fn dispatch_file_chain_lifecycle() {
+    let (dir, state) = temp_state();
+    let root = dir.path().join("library");
+    let root_text = root.to_string_lossy().into_owned();
+    assert_ok(dispatch(
+        &state,
+        "POST",
+        "/api/v1/library/create",
+        "",
+        json!({ "root": root_text, "name": "文件链库" }).to_string().as_bytes(),
+    ));
+    let book = assert_ok(dispatch(
+        &state,
+        "POST",
+        "/api/v1/books",
+        "",
+        r#"{"name":"文件链书"}"#.as_bytes(),
+    ));
+    let book_id = book["id"].as_str().expect("缺少书籍 ID").to_string();
+    let document = assert_ok(dispatch(
+        &state,
+        "POST",
+        "/api/v1/documents",
+        "",
+        json!({ "book_id": book_id, "title": "链文档" }).to_string().as_bytes(),
+    ));
+    let document_id = document["id"].as_str().expect("缺少文档 ID").to_string();
+
+    // 添加文档链项（带锚点）
+    let chain = assert_ok(dispatch(
+        &state,
+        "POST",
+        &format!("/api/v1/books/{book_id}/file-chain/documents"),
+        "",
+        json!({ "document_id": document_id, "anchor": "第一节" }).to_string().as_bytes(),
+    ));
+    let items = chain["items"].as_array().expect("应返回链项数组");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["title"], "链文档");
+    assert_eq!(items[0]["anchor"], "第一节");
+    let item_id = items[0]["id"].as_str().expect("缺少链项 ID").to_string();
+
+    // 读取文件链与书内附件列表
+    let loaded = assert_ok(dispatch(
+        &state,
+        "GET",
+        &format!("/api/v1/books/{book_id}/file-chain"),
+        "",
+        b"",
+    ));
+    assert_eq!(loaded["items"].as_array().expect("应返回链项数组").len(), 1);
+    let assets = assert_ok(dispatch(
+        &state,
+        "GET",
+        &format!("/api/v1/books/{book_id}/assets"),
+        "",
+        b"",
+    ));
+    assert!(assets.as_array().expect("应返回数组").is_empty());
+
+    // 移动与删除链项
+    let moved = assert_ok(dispatch(
+        &state,
+        "POST",
+        &format!("/api/v1/books/{book_id}/file-chain/move"),
+        "",
+        json!({ "item_id": item_id, "index": 0 }).to_string().as_bytes(),
+    ));
+    assert_eq!(moved["items"][0]["id"], json!(item_id));
+    let removed = assert_ok(dispatch(
+        &state,
+        "DELETE",
+        &format!("/api/v1/books/{book_id}/file-chain/items/{item_id}"),
+        "",
+        b"",
+    ));
+    assert!(removed["items"].as_array().expect("应返回链项数组").is_empty());
+}
+
+#[test]
 fn http_server_requires_token_and_serves_health() {
     let dir = tempdir().expect("创建临时目录失败");
     let config_dir = dir.path().join("config");

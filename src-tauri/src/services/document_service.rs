@@ -2,6 +2,8 @@ use crate::domain::model::Document;
 use crate::domain::validation::{normalize_optional_title, validate_document_content};
 use crate::infra::error::AppError;
 use crate::infra::time::now_iso8601;
+use crate::services::bookmark_service;
+use crate::services::file_chain_service;
 use crate::services::library_service::LibrarySession;
 use crate::services::ordering::{
     apply_orders, build_order_map, container_children, ensure_directory_in_book, next_sort_order,
@@ -206,6 +208,10 @@ pub fn move_document(
     session.store.save_document(&document)?;
     session.store.delete_document(&old_book_id, id)?;
     session.index.upsert_document(&document)?;
+    // 跨书移动后清理原书籍内的书签挂载关系
+    bookmark_service::remove_document_mounts(session, &old_book_id, &[id.to_string()])?;
+    // 跨书移动后清理原书籍文件链中的文档链项
+    file_chain_service::remove_document_items(session, &old_book_id, &[id.to_string()])?;
     Ok(document)
 }
 
@@ -214,6 +220,10 @@ pub fn delete_document(session: &mut LibrarySession, id: &str) -> Result<(), App
     let book_id = find_document_book_id(session, id)?;
     session.store.delete_document(&book_id, id)?;
     session.index.remove_document(id)?;
+    // 清理书籍内书签对该文档的挂载关系
+    bookmark_service::remove_document_mounts(session, &book_id, &[id.to_string()])?;
+    // 清理书籍文件链中的文档链项
+    file_chain_service::remove_document_items(session, &book_id, &[id.to_string()])?;
     Ok(())
 }
 

@@ -25,3 +25,8 @@ export function library_close(): Promise<void> {
 export function library_recent(): Promise<RecentEntry[]> {
   return invoke<RecentEntry[]>("library_recent");
 }
+
+// 移除最近打开的文档库记录（单条或批量）
+export function library_recent_remove(roots: string[]): Promise<RecentEntry[]> {
+  return invoke<RecentEntry[]>("library_recent_remove", { roots });
+}

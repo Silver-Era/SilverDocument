@@ -14,6 +14,8 @@ pub const NOTES_DIR_NAME: &str = "notes";
 pub const ASSETS_DIR_NAME: &str = "assets";
 pub const DOCUMENTS_DIR_NAME: &str = "documents";
 pub const DIRECTORIES_DIR_NAME: &str = "directories";
+pub const BOOKMARKS_DIR_NAME: &str = "bookmarks";
+pub const FILE_CHAIN_FILE_NAME: &str = "file_chain.json";
 pub const BOOK_FILE_NAME: &str = "book.json";
 
 // 文档库路径计算器
@@ -99,6 +101,24 @@ impl LibraryPaths {
         Ok(self
             .book_directories_dir(book_id)?
             .join(format!("{directory_id}.json")))
+    }
+
+    // 获取单本书籍的书签目录
+    pub fn book_bookmarks_dir(&self, book_id: &str) -> Result<PathBuf, AppError> {
+        Ok(self.book_dir(book_id)?.join(BOOKMARKS_DIR_NAME))
+    }
+
+    // 获取单个书签定义文件
+    pub fn bookmark_file(&self, book_id: &str, bookmark_id: &str) -> Result<PathBuf, AppError> {
+        validate_id(bookmark_id)?;
+        Ok(self
+            .book_bookmarks_dir(book_id)?
+            .join(format!("{bookmark_id}.json")))
+    }
+
+    // 获取单本书籍的文件链文件
+    pub fn file_chain_file(&self, book_id: &str) -> Result<PathBuf, AppError> {
+        Ok(self.book_dir(book_id)?.join(FILE_CHAIN_FILE_NAME))
     }
 
     // 获取小记根目录

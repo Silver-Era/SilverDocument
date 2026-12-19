@@ -21,16 +21,24 @@ import {
   document_move,
   document_save,
 } from "../../shared/ipc/document";
+import { bookmark_list } from "../../shared/ipc/bookmark";
 import { parse_app_error } from "../../shared/ipc/error";
+import { file_chain_get } from "../../shared/ipc/file_chain";
 import type {
   Book,
+  Bookmark,
   Bookshelf,
   DirectoryRecord,
   DocumentRecord,
   DocumentSummary,
+  FileChain,
 } from "../../shared/ipc/types";
 import { format_time } from "../../shared/utils/format";
 import DocumentEditor from "../editor/DocumentEditor";
+import BookmarkPanel from "./BookmarkPanel";
+import DocumentBookmarks from "./DocumentBookmarks";
+import FileChainPanel from "./FileChainPanel";
+import ReadingWindow from "./ReadingWindow";
 import {
   build_book_tree,
   find_parent_of,
@@ -195,6 +203,15 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
   // 当前书籍的目录与文档
   const [directories, set_directories] = useState<DirectoryRecord[]>([]);
   const [documents, set_documents] = useState<DocumentSummary[]>([]);
+  // 当前书籍的书签定义
+  const [bookmarks, set_bookmarks] = useState<Bookmark[]>([]);
+  // 当前书籍的文件链
+  const [file_chain, set_file_chain] = useState<FileChain | null>(null);
+  // 书籍内容左栏当前页签（目录 / 书签 / 文件链）
+  const [left_panel_tab, set_left_panel_tab] = useState<"tree" | "bookmarks" | "chain">("tree");
+  // 阅读/播放窗口开关与当前链项索引
+  const [reading_open, set_reading_open] = useState(false);
+  const [reading_index, set_reading_index] = useState(0);
   // 当前选中节点（目录或文档）
   const [selected_node, set_selected_node] = useState<NodeSelection | null>(null);
   // 当前加载的完整文档
@@ -306,6 +323,32 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
     }
   }
 
+  // 加载当前书籍的书签定义
+  async function refresh_bookmarks() {
+    if (!selected_book_id) {
+      set_bookmarks([]);
+      return;
+    }
+    try {
+      set_bookmarks(await bookmark_list(selected_book_id));
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    }
+  }
+
+  // 加载当前书籍的文件链
+  async function refresh_file_chain() {
+    if (!selected_book_id) {
+      set_file_chain(null);
+      return;
+    }
+    try {
+      set_file_chain(await file_chain_get(selected_book_id));
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    }
+  }
+
   useEffect(() => {
     void load_books();
     void load_shelves();
@@ -321,15 +364,25 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
     if (!selected_book_id) {
       set_directories([]);
       set_documents([]);
+      set_bookmarks([]);
+      set_file_chain(null);
+      set_reading_open(false);
       return;
     }
     let cancelled = false;
-    Promise.all([directory_list(selected_book_id), document_list(selected_book_id)])
-      .then(([dirs, docs]) => {
+    Promise.all([
+      directory_list(selected_book_id),
+      document_list(selected_book_id),
+      bookmark_list(selected_book_id),
+      file_chain_get(selected_book_id),
+    ])
+      .then(([dirs, docs, book_bookmarks, chain]) => {
         if (cancelled)
           return;
         set_directories(dirs);
         set_documents(docs);
+        set_bookmarks(book_bookmarks);
+        set_file_chain(chain);
       })
       .catch((err) => {
         if (!cancelled)
@@ -468,6 +521,9 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
         set_selected_book_id(null);
         set_directories([]);
         set_documents([]);
+        set_bookmarks([]);
+        set_file_chain(null);
+        set_reading_open(false);
         set_selected_node(null);
       }
       await load_books();
@@ -621,6 +677,8 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
       await directory_delete(id);
       set_selected_node(null);
       await refresh_book_content(selected_book_id);
+      await refresh_bookmarks();
+      await refresh_file_chain();
     } catch (err) {
       set_error(parse_app_error(err).message);
     } finally {
@@ -640,6 +698,8 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
       await document_delete(id);
       set_selected_node(null);
       await refresh_book_content(selected_book_id);
+      await refresh_bookmarks();
+      await refresh_file_chain();
     } catch (err) {
       set_error(parse_app_error(err).message);
     } finally {
@@ -1028,15 +1088,61 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
                 {show_tree_panel && (
                 <aside className="content-tree-panel">
                   <div className="panel-heading">
-                    <h3 title="拖拽目录/文档可排序或移动">目录与文档</h3>
-                    <button
-                      type="button"
-                      className="text-button"
-                      onClick={() => set_show_tree_creator((value) => !value)}
-                    >
-                      {show_tree_creator ? "收起新建" : "＋ 新建"}
-                    </button>
+                    <div className="content-panel-tabs" role="tablist" aria-label="书籍面板">
+                      <button
+                        type="button"
+                        className={`content-panel-tab${left_panel_tab === "tree" ? " content-panel-tab-active" : ""}`}
+                        onClick={() => set_left_panel_tab("tree")}
+                        title="拖拽目录/文档可排序或移动"
+                      >
+                        目录
+                      </button>
+                      <button
+                        type="button"
+                        className={`content-panel-tab${left_panel_tab === "bookmarks" ? " content-panel-tab-active" : ""}`}
+                        onClick={() => set_left_panel_tab("bookmarks")}
+                        title="书籍级书签定义与倒计时"
+                      >
+                        书签
+                      </button>
+                      <button
+                        type="button"
+                        className={`content-panel-tab${left_panel_tab === "chain" ? " content-panel-tab-active" : ""}`}
+                        onClick={() => set_left_panel_tab("chain")}
+                        title="书籍级文件链：书内文档与附件阅读/播放索引"
+                      >
+                        文件链
+                      </button>
+                    </div>
+                    {left_panel_tab === "tree" && (
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() => set_show_tree_creator((value) => !value)}
+                      >
+                        {show_tree_creator ? "收起新建" : "＋ 新建"}
+                      </button>
+                    )}
                   </div>
+                  {left_panel_tab === "bookmarks" ? (
+                    <BookmarkPanel
+                      book_id={selected_book.id}
+                      bookmarks={bookmarks}
+                      on_refresh={refresh_bookmarks}
+                    />
+                  ) : left_panel_tab === "chain" ? (
+                    <FileChainPanel
+                      book_id={selected_book.id}
+                      documents={documents}
+                      chain={file_chain}
+                      on_chain_update={set_file_chain}
+                      on_open_item={(index) => {
+                        set_reading_index(index);
+                        set_reading_open(true);
+                      }}
+                    />
+                  ) : (
+                    <>
                   {show_tree_creator && (
                     <div className="tree-creator">
                       <p className="tree-context">
@@ -1109,6 +1215,8 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
                       ))
                     )}
                   </div>
+                    </>
+                  )}
                 </aside>
                 )}
 
@@ -1185,6 +1293,11 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
                             删除文档
                           </button>
                         </div>
+                        <DocumentBookmarks
+                          document_id={loaded_document.id}
+                          bookmarks={bookmarks}
+                          on_refresh={refresh_bookmarks}
+                        />
                         <DocumentEditor
                           key={loaded_document.id}
                           initial_title={loaded_document.title}
@@ -1224,6 +1337,14 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
           )}
         </div>
       </div>
+      {reading_open && file_chain && file_chain.items.length > 0 && (
+        <ReadingWindow
+          items={file_chain.items}
+          index={Math.min(reading_index, file_chain.items.length - 1)}
+          on_change_index={set_reading_index}
+          on_close={() => set_reading_open(false)}
+        />
+      )}
     </section>
   );
 }
