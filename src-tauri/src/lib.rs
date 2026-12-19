@@ -90,6 +90,7 @@ pub fn run() {
             commands::file_chain::file_chain_add_attachment,
             commands::file_chain::file_chain_remove_item,
             commands::file_chain::file_chain_move_item,
+            commands::file_chain::file_chain_candidates,
             commands::file_chain::file_chain_scan,
             commands::file_chain::book_asset_list,
             commands::shortcut::shortcut_word_list,

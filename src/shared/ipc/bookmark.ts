@@ -48,6 +48,9 @@ export function bookmark_create(input: BookmarkCreateInput): Promise<Bookmark> {
 
 // 更新书签定义
 export function bookmark_update(id: string, input: BookmarkUpdateInput): Promise<Bookmark> {
+  // 时间字段：undefined 表示不更新，null 转为空串表示显式清空
+  const map_time = (value: string | null | undefined) =>
+    value === undefined ? null : (value ?? "");
   return invoke<Bookmark>("bookmark_update", {
     id,
     name: input.name ?? null,
@@ -55,9 +58,9 @@ export function bookmark_update(id: string, input: BookmarkUpdateInput): Promise
     color: input.color ?? null,
     kind: input.kind ?? null,
     description: input.description ?? null,
-    start_at: input.start_at ?? null,
-    end_at: input.end_at ?? null,
-    deadline_at: input.deadline_at ?? null,
+    start_at: map_time(input.start_at),
+    end_at: map_time(input.end_at),
+    deadline_at: map_time(input.deadline_at),
   });
 }
 

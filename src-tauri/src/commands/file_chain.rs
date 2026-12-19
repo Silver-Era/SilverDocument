@@ -37,7 +37,16 @@ pub fn file_chain_add_attachment(
     })
 }
 
-// 自动扫描书籍内全部文档并建立文件链
+// 列出书籍内可加入文件链的超文本文档（纯文本文件不返回）
+#[tauri::command(rename_all = "snake_case")]
+pub fn file_chain_candidates(
+    state: State<'_, AppState>,
+    book_id: String,
+) -> Result<Vec<file_chain_service::FileChainDocumentCandidate>, AppError> {
+    state.with_session(|session| file_chain_service::list_hypertext_documents(session, &book_id))
+}
+
+// 自动扫描书籍内超文本文档并建立文件链
 #[tauri::command(rename_all = "snake_case")]
 pub fn file_chain_scan(
     state: State<'_, AppState>,

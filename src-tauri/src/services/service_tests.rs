@@ -1143,23 +1143,145 @@ fn bookmark_lifecycle_mount_search_and_cleanup() {
 }
 
 #[test]
+fn countup_bookmark_requires_start_and_supports_optional_end() {
+    let (dir, state) = temp_state();
+    create_library_in(dir.path(), &state);
+    let book_id = state
+        .with_session(|session| Ok(book_service::create_book(session, "正计时书")?.id))
+        .expect("创建书籍失败");
+
+    // 缺少开始时间应拒绝
+    assert_error_code(
+        state.with_session(|session| {
+            bookmark_service::create_bookmark(
+                session,
+                &book_id,
+                "缺少开始",
+                vec![],
+                None,
+                Some("countup".to_string()),
+                None,
+                None,
+                None,
+                None,
+            )
+        }),
+        "validation",
+    );
+    // 结束时间早于开始时间应拒绝
+    assert_error_code(
+        state.with_session(|session| {
+            bookmark_service::create_bookmark(
+                session,
+                &book_id,
+                "结束早于开始",
+                vec![],
+                None,
+                Some("countup".to_string()),
+                None,
+                Some("2026-12-20T10:00:00+08:00".to_string()),
+                Some("2026-12-20T09:00:00+08:00".to_string()),
+                None,
+            )
+        }),
+        "validation",
+    );
+
+    // 仅开始时间的持续正计时
+    let running = state
+        .with_session(|session| {
+            bookmark_service::create_bookmark(
+                session,
+                &book_id,
+                "持续正计时",
+                vec!["计时".to_string()],
+                Some("#3a7ca5".to_string()),
+                Some("countup".to_string()),
+                None,
+                Some("2026-12-20T00:00:00+08:00".to_string()),
+                None,
+                None,
+            )
+        })
+        .expect("创建正计时书签失败");
+    assert_eq!(running.kind, "countup");
+    assert_eq!(running.start_at.as_deref(), Some("2026-12-19T16:00:00Z"));
+    assert!(running.end_at.is_none());
+    assert!(running.deadline_at.is_none());
+
+    // 带结束时间的正计时（到结束时间停止计时）
+    let bounded = state
+        .with_session(|session| {
+            bookmark_service::create_bookmark(
+                session,
+                &book_id,
+                "阶段正计时",
+                vec![],
+                None,
+                Some("countup".to_string()),
+                None,
+                Some("2026-12-20T00:00:00+08:00".to_string()),
+                Some("2026-12-25T00:00:00+08:00".to_string()),
+                None,
+            )
+        })
+        .expect("创建带结束时间正计时失败");
+    assert_eq!(bounded.end_at.as_deref(), Some("2026-12-24T16:00:00Z"));
+    assert!(bounded.deadline_at.is_none());
+
+    // 更新清空结束时间后变为持续计时
+    let cleared = state
+        .with_session(|session| {
+            bookmark_service::update_bookmark(
+                session,
+                &bounded.id,
+                bookmark_service::BookmarkPatch {
+                    end_at: Some(String::new()),
+                    ..Default::default()
+                },
+            )
+        })
+        .expect("清空结束时间失败");
+    assert!(cleared.end_at.is_none());
+    // 更新开始时间为空应拒绝
+    assert_error_code(
+        state.with_session(|session| {
+            bookmark_service::update_bookmark(
+                session,
+                &bounded.id,
+                bookmark_service::BookmarkPatch {
+                    start_at: Some(String::new()),
+                    ..Default::default()
+                },
+            )
+        }),
+        "validation",
+    );
+}
+
+#[test]
 fn file_chain_items_add_move_remove_and_cleanup() {
     let (dir, state) = temp_state();
     create_library_in(dir.path(), &state);
-    let media_path = dir.path().join("sample.txt");
-    fs::write(&media_path, "示例媒体文本").expect("写入示例文件失败");
+    let media_path = dir.path().join("sample.png");
+    fs::write(&media_path, "示例媒体图片内容").expect("写入示例文件失败");
+    let text_path = dir.path().join("plain.txt");
+    fs::write(&text_path, "示例纯文本").expect("写入纯文本样本失败");
     let media_path_text = media_path.to_string_lossy().into_owned();
-    let (book_id, other_book_id, doc_a, doc_b, asset) = state
+    let text_path_text = text_path.to_string_lossy().into_owned();
+    let (book_id, other_book_id, doc_a, doc_b, asset, text_asset) = state
         .with_session(|session| {
             let book = book_service::create_book(session, "文件链书")?;
             let other_book = book_service::create_book(session, "目标书")?;
             let doc_a = document_service::create_document(session, &book.id, None, "文档甲")?;
             let doc_b = document_service::create_document(session, &book.id, None, "文档乙")?;
             let asset = asset_service::import_asset(session, &media_path_text)?;
-            // 在文档甲正文中引用附件，供书籍附件列表查询
+            let text_asset = asset_service::import_asset(session, &text_path_text)?;
+            // 在文档甲正文中引用附件，供书籍附件列表查询；并赋予标题结构作为超文本内容
             let content = json!({
                 "type": "doc",
                 "content": [
+                    { "type": "heading", "attrs": { "level": 1 }, "content": [{ "type": "text", "text": "章节一" }] },
                     { "type": "paragraph", "content": [{ "type": "text", "text": "正文" }] },
                     { "type": "attachment", "attrs": {
                         "hash": asset.hash,
@@ -1171,7 +1293,15 @@ fn file_chain_items_add_move_remove_and_cleanup() {
                 ]
             });
             document_service::save_document(session, &doc_a.id, None, content)?;
-            Ok((book.id, other_book.id, doc_a.id, doc_b.id, asset))
+            // 文档乙同样具备超文本结构（标题）
+            let content_b = json!({
+                "type": "doc",
+                "content": [
+                    { "type": "heading", "attrs": { "level": 1 }, "content": [{ "type": "text", "text": "乙章节" }] }
+                ]
+            });
+            document_service::save_document(session, &doc_b.id, None, content_b)?;
+            Ok((book.id, other_book.id, doc_a.id, doc_b.id, asset, text_asset))
         })
         .expect("准备数据失败");
 
@@ -1210,6 +1340,14 @@ fn file_chain_items_add_move_remove_and_cleanup() {
     assert_eq!(chain.items[2].title, "播放素材");
     assert_eq!(chain.items[2].kind, "attachment");
     assert_eq!(chain.items[2].asset_mime.as_deref(), Some(asset.mime.as_str()));
+
+    // 纯文本文件不允许加入文件链
+    assert_error_code(
+        state.with_session(|session| {
+            file_chain_service::add_attachment_item(session, &book_id, &text_asset.hash, None)
+        }),
+        "validation",
+    );
 
     // 书内附件列应包含引用的附件
     let book_assets = state
@@ -1261,10 +1399,13 @@ fn file_chain_items_add_move_remove_and_cleanup() {
 fn file_chain_scan_builds_documents_in_tree_order_and_deduplicates() {
     let (dir, state) = temp_state();
     create_library_in(dir.path(), &state);
-    let sample_path = dir.path().join("scan.txt");
-    fs::write(&sample_path, "扫描附件").expect("写入附件样本失败");
+    let sample_path = dir.path().join("scan.png");
+    fs::write(&sample_path, "扫描图片附件").expect("写入附件样本失败");
     let sample_text = sample_path.to_string_lossy().into_owned();
-    let (book_id, doc_root, doc_nested, doc_month, other_book_doc, asset_hash) = state
+    let text_path = dir.path().join("scan.txt");
+    fs::write(&text_path, "扫描纯文本") .expect("写入纯文本样本失败");
+    let text_path_text = text_path.to_string_lossy().into_owned();
+    let (book_id, doc_root, doc_nested, doc_month, plain_doc, other_book_doc, asset_hash, text_asset_hash) = state
         .with_session(|session| {
             let book = book_service::create_book(session, "扫描书")?;
             let other_book = book_service::create_book(session, "其他书")?;
@@ -1290,6 +1431,25 @@ fn file_chain_scan_builds_documents_in_tree_order_and_deduplicates() {
                 Some(year.id.clone()),
                 "年内文档",
             )?;
+            // 为三篇文档写入标题结构，使其成为超文本内容
+            let hypertext = json!({
+                "type": "doc",
+                "content": [
+                    { "type": "heading", "attrs": { "level": 1 }, "content": [{ "type": "text", "text": "标题" }] }
+                ]
+            });
+            document_service::save_document(session, &doc_root.id, None, hypertext.clone())?;
+            document_service::save_document(session, &doc_nested.id, None, hypertext.clone())?;
+            document_service::save_document(session, &doc_month.id, None, hypertext.clone())?;
+            // 创建一篇纯文本代码文件文档，扫描时不应被收录
+            let plain_doc = document_service::create_document(session, &book.id, None, "纯文本文件")?;
+            let plain_content = json!({
+                "type": "doc",
+                "content": [
+                    { "type": "codeBlock", "content": [{ "type": "text", "text": "plain text" }] }
+                ]
+            });
+            document_service::save_document(session, &plain_doc.id, None, plain_content)?;
             let other_book_doc = document_service::create_document(
                 session,
                 &other_book.id,
@@ -1297,13 +1457,16 @@ fn file_chain_scan_builds_documents_in_tree_order_and_deduplicates() {
                 "他书文档",
             )?;
             let asset = asset_service::import_asset(session, &sample_text)?;
+            let text_asset = asset_service::import_asset(session, &text_path_text)?;
             Ok((
                 book.id,
                 doc_root.id,
                 doc_nested.id,
                 doc_month.id,
+                plain_doc.id,
                 other_book_doc.id,
                 asset.hash,
+                text_asset.hash,
             ))
         })
         .expect("准备数据失败");
@@ -1322,6 +1485,28 @@ fn file_chain_scan_builds_documents_in_tree_order_and_deduplicates() {
     assert!(scanned_ids.contains(&doc_nested.as_str()));
     assert!(scanned_ids.contains(&doc_month.as_str()));
     assert!(!scanned_ids.contains(&other_book_doc.as_str()));
+    // 纯文本文件文档不应被自动扫描收录
+    assert!(!scanned_ids.contains(&plain_doc.as_str()));
+    // 候选文档列表同样不包含纯文本文件
+    let candidates = state
+        .with_session(|session| file_chain_service::list_hypertext_documents(session, &book_id))
+        .expect("列出超文本文档失败");
+    assert_eq!(candidates.len(), 3);
+    assert!(candidates.iter().all(|doc| doc.id != plain_doc));
+    // 手动添加纯文本文档应被拒绝
+    assert_error_code(
+        state.with_session(|session| {
+            file_chain_service::add_document_item(session, &book_id, &plain_doc, None)
+        }),
+        "validation",
+    );
+    // 手动添加纯文本附件应被拒绝
+    assert_error_code(
+        state.with_session(|session| {
+            file_chain_service::add_attachment_item(session, &book_id, &text_asset_hash, None)
+        }),
+        "validation",
+    );
 
     // 再次扫描不重复追加
     let again = state

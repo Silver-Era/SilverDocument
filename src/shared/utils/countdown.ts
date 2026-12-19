@@ -1,5 +1,7 @@
 // 倒计时展示阶段
 export type CountdownPhase = "before_start" | "active" | "overdue";
+// 正计时展示阶段
+export type CountupPhase = "before_start" | "running" | "ended";
 
 // 倒计时计算结果
 export interface CountdownResult {
@@ -7,6 +9,14 @@ export interface CountdownResult {
   label: string;
   // 距离目标时间点的毫秒数（未开始为距开始，其余为距截止或逾期）
   remaining_ms: number;
+}
+
+// 正计时计算结果
+export interface CountupResult {
+  phase: CountupPhase;
+  label: string;
+  // 已累计毫秒数（未开始为 0；已结束为结束时间减开始时间）
+  elapsed_ms: number;
 }
 
 // 解析时间字符串为毫秒时间戳
@@ -75,6 +85,46 @@ export function compute_countdown(
     phase: "active",
     label: `进行中 · 距截止 ${format_duration(remaining)}`,
     remaining_ms: remaining,
+  };
+}
+
+// 计算正计时书签在指定时刻的阶段与展示文案
+// 从开始时间正向累计；若提供结束时间，则到达结束时间后停止计时
+export function compute_countup(
+  now: Date,
+  start_at: string | null | undefined,
+  end_at?: string | null,
+): CountupResult | null {
+  const start = parse_time(start_at);
+  // 开始时间缺失或非法时不计算正计时
+  if (start === null)
+    return null;
+  const end = parse_time(end_at);
+  const now_ms = now.getTime();
+  // 早于开始时间：展示距开始倒计时
+  if (now_ms < start) {
+    const remaining = start - now_ms;
+    return {
+      phase: "before_start",
+      label: `未开始 · 距开始 ${format_duration(remaining)}`,
+      elapsed_ms: 0,
+    };
+  }
+  // 已到结束时间：停止累计并展示总历时
+  if (end !== null && now_ms >= end) {
+    const elapsed = Math.max(0, end - start);
+    return {
+      phase: "ended",
+      label: `已结束 · 历时 ${format_duration(elapsed)}`,
+      elapsed_ms: elapsed,
+    };
+  }
+  // 持续计时中：展示从开始时间累计至今
+  const elapsed = now_ms - start;
+  return {
+    phase: "running",
+    label: `正计时 · 已进行 ${format_duration(elapsed)}`,
+    elapsed_ms: elapsed,
   };
 }
 

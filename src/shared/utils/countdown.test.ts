@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   compute_countdown,
+  compute_countup,
   format_duration,
   from_datetime_local_value,
   to_datetime_local_value,
@@ -37,6 +38,45 @@ describe("compute_countdown", () => {
     expect(compute_countdown(new Date(), "非法时间", end_at, deadline_at)).toBeNull();
   });
 });
+
+describe("compute_countup", () => {
+  const start = "2026-12-20T00:00:00Z";
+  const end = "2026-12-25T00:00:00Z";
+
+  it("returns before_start phase before the start time", () => {
+    const result = compute_countup(new Date("2026-12-19T22:00:00Z"), start);
+    expect(result?.phase).toBe("before_start");
+    expect(result?.label).toBe("未开始 · 距开始 2 小时");
+    expect(result?.elapsed_ms).toBe(0);
+  });
+
+  it("counts up elapsed time while running without end time", () => {
+    const result = compute_countup(new Date("2026-12-22T03:00:00Z"), start);
+    expect(result?.phase).toBe("running");
+    expect(result?.label).toBe("正计时 · 已进行 2 天 3 小时");
+    expect(result?.elapsed_ms).toBe((2 * 24 + 3) * 3600 * 1000);
+  });
+
+  it("stops at end time when end_at is provided", () => {
+    const ended = compute_countup(new Date("2026-12-26T00:00:00Z"), start, end);
+    expect(ended?.phase).toBe("ended");
+    expect(ended?.label).toBe("已结束 · 历时 5 天");
+    expect(endeded_elapsed(ended)).toBe(5 * 24 * 3600 * 1000);
+    const running_with_end = compute_countup(new Date("2026-12-21T00:00:00Z"), start, end);
+    expect(running_with_end?.phase).toBe("running");
+    expect(running_with_end?.label).toBe("正计时 · 已进行 1 天");
+  });
+
+  it("returns null when start time is missing or invalid", () => {
+    expect(compute_countup(new Date(), null)).toBeNull();
+    expect(compute_countup(new Date(), "非法时间")).toBeNull();
+  });
+});
+
+// 辅助读取已结束正计时累计毫秒
+function endeded_elapsed(result: { elapsed_ms: number } | null): number {
+  return result?.elapsed_ms ?? -1;
+}
 
 describe("format_duration", () => {
   it("handles durations under one minute and multi-day spans", () => {

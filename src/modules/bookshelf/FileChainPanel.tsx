@@ -6,12 +6,14 @@ import {
   book_asset_list,
   file_chain_add_attachment,
   file_chain_add_document,
+  file_chain_candidates,
   file_chain_move_item,
   file_chain_remove_item,
   file_chain_scan,
 } from "../../shared/ipc/file_chain";
 import { document_load } from "../../shared/ipc/document";
 import type { AssetMeta, DocumentSummary, FileChain } from "../../shared/ipc/types";
+import { is_pure_text_asset, is_pure_text_path } from "../../shared/utils/file_chain";
 import { extract_headings, type DocumentHeading } from "../../shared/utils/headings";
 import "./FileChainPanel.css";
 
@@ -33,8 +35,10 @@ export default function FileChainPanel({
   on_chain_update,
   on_open_item,
 }: FileChainPanelProps) {
-  // 书内已引用附件
+  // 书内已引用的非纯文本附件
   const [assets, set_assets] = useState<AssetMeta[]>([]);
+  // 书内可收录进文件链的超文本文档（纯文本文件已由后端过滤）
+  const [candidates, set_candidates] = useState<DocumentSummary[]>([]);
   // 添加文档表单状态
   const [selected_doc_id, set_selected_doc_id] = useState("");
   const [headings, set_headings] = useState<DocumentHeading[]>([]);
@@ -47,36 +51,48 @@ export default function FileChainPanel({
   // 自动扫描结果提示
   const [scan_hint, set_scan_hint] = useState<string | null>(null);
 
-  // 切换书籍或文档列表变化时刷新书内附件并校正选择
+  // 切换书籍或文档列表变化时刷新书内附件与超文本文档候选
   useEffect(() => {
     set_error(null);
+    set_scan_hint(null);
     set_selected_doc_id("");
     set_anchor("");
     set_headings([]);
     set_selected_asset_hash("");
     let cancelled = false;
+    // 仅保留非纯文本附件
     book_asset_list(book_id)
       .then((list) => {
         if (!cancelled)
-          set_assets(list);
+          set_assets(list.filter((asset) => !is_pure_text_asset(asset)));
       })
       .catch(() => {
         if (!cancelled)
           set_assets([]);
       });
+    // 仅加载后端筛选出的超文本文档（纯文本文件不收录）
+    file_chain_candidates(book_id)
+      .then((list) => {
+        if (!cancelled)
+          set_candidates(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {
+        if (!cancelled)
+          set_candidates([]);
+      });
     return () => {
       cancelled = true;
     };
-  }, [book_id]);
+  }, [book_id, documents]);
 
-  // 文档列表变化后若已选文档不存在则清空选择
+  // 候选文档列表变化后若已选文档不存在则清空选择
   useEffect(() => {
-    if (selected_doc_id && !documents.some((doc) => doc.id === selected_doc_id)) {
+    if (selected_doc_id && !candidates.some((doc) => doc.id === selected_doc_id)) {
       set_selected_doc_id("");
       set_anchor("");
       set_headings([]);
     }
-  }, [documents, selected_doc_id]);
+  }, [candidates, selected_doc_id]);
 
   // 选择文档后加载其标题锚点
   useEffect(() => {
@@ -147,14 +163,25 @@ export default function FileChainPanel({
             : [];
       if (paths.length === 0)
         return;
+      // 导入前按扩展名过滤纯文本文件，避免无效入库
+      const allowed_paths = paths.filter((item) => !is_pure_text_path(item));
+      const skipped_by_path = paths.length - allowed_paths.length;
+      if (allowed_paths.length === 0) {
+        set_scan_hint(`已跳过 ${skipped_by_path} 个纯文本文件（文件链仅收录超文本内容）`);
+        return;
+      }
       set_busy(true);
-      const imported = await asset_import(paths);
+      const imported = await asset_import(allowed_paths);
+      const allowed_assets = imported.filter((meta) => !is_pure_text_asset(meta));
+      const skipped = skipped_by_path + (imported.length - allowed_assets.length);
       let latest = chain;
-      for (const meta of imported) {
+      for (const meta of allowed_assets) {
         latest = await file_chain_add_attachment(book_id, meta.hash, null);
       }
-      if (latest)
+      if (allowed_assets.length > 0 && latest)
         on_chain_update(latest);
+      if (skipped > 0)
+        set_scan_hint(`已跳过 ${skipped} 个纯文本文件（文件链仅收录超文本内容）`);
     } catch (err) {
       set_error(parse_app_error(err).message);
     } finally {
@@ -173,9 +200,15 @@ export default function FileChainPanel({
       const updated = await file_chain_scan(book_id, mode);
       on_chain_update(updated);
       if (mode === "rebuild")
-        set_scan_hint(`已按目录顺序重建文档链，共 ${updated.items.length} 项`);
-      else
-        set_scan_hint(`扫描完成，新增 ${Math.max(0, updated.items.length - before_count)} 项，当前共 ${updated.items.length} 项`);
+        set_scan_hint(`已按目录顺序重建超文本文件链，共 ${updated.items.length} 项`);
+      else {
+        const added = Math.max(0, updated.items.length - before_count);
+        set_scan_hint(
+          added > 0
+            ? `扫描完成，新增 ${added} 个超文本内容，当前共 ${updated.items.length} 项`
+            : `未发现可新增的超文本内容（纯文本文件不收录），当前共 ${updated.items.length} 项`,
+        );
+      }
     } catch (err) {
       set_error(parse_app_error(err).message);
     } finally {
@@ -224,17 +257,17 @@ export default function FileChainPanel({
           type="button"
           className="button-secondary chain-scan-button"
           onClick={() => void handle_scan("append")}
-          disabled={busy || documents.length === 0}
-          title="扫描书籍内全部文档，保留现有链项并按目录顺序追加尚未收录的文档"
+          disabled={busy || candidates.length === 0}
+          title="扫描书籍内全部超文本内容，保留现有链项并按目录顺序追加尚未收录的文档（纯文本文件不收录）"
         >
-          {busy ? "处理中…" : "自动扫描书籍文档"}
+          {busy ? "处理中…" : "自动扫描超文本内容"}
         </button>
         <button
           type="button"
           className="text-button chain-rebuild-button"
           onClick={() => void handle_scan("rebuild")}
-          disabled={busy || documents.length === 0}
-          title="按目录顺序重建全部文档链项（保留附件链项）"
+          disabled={busy || candidates.length === 0}
+          title="按目录顺序重建全部超文本内容链项（保留非纯文本附件链项）"
         >
           重建文档链
         </button>
@@ -243,7 +276,7 @@ export default function FileChainPanel({
       <div className="chain-list">
         {items.length === 0 ? (
           <p className="muted-text">
-            文件链为空。可添加书内文档或附件，点击链项即可在阅读/播放窗口中打开。
+            文件链为空，仅收录超文本内容（纯文本文件不收录）。可自动扫描或手动添加，点击链项即可在阅读/播放窗口中打开。
           </p>
         ) : (
           items.map((item, index) => (
@@ -298,15 +331,17 @@ export default function FileChainPanel({
       </div>
 
       <div className="chain-add-section">
-        <strong className="chain-add-title">添加书内文档</strong>
+        <strong className="chain-add-title">添加超文本内容文档</strong>
         <select
           className="panel-input"
           value={selected_doc_id}
           onChange={(event) => set_selected_doc_id(event.target.value)}
-          disabled={busy || documents.length === 0}
+          disabled={busy || candidates.length === 0}
         >
-          <option value="">{documents.length === 0 ? "本书暂无文档" : "选择文档"}</option>
-          {documents.map((doc) => (
+          <option value="">
+            {candidates.length === 0 ? "本书暂无可收录的超文本内容" : "选择超文本文档"}
+          </option>
+          {candidates.map((doc) => (
             <option key={doc.id} value={doc.id}>
               {doc.title}
             </option>
@@ -337,14 +372,16 @@ export default function FileChainPanel({
       </div>
 
       <div className="chain-add-section">
-        <strong className="chain-add-title">添加附件</strong>
+        <strong className="chain-add-title">添加媒体/文档附件（不含纯文本）</strong>
         <select
           className="panel-input"
           value={selected_asset_hash}
           onChange={(event) => set_selected_asset_hash(event.target.value)}
           disabled={busy || assets.length === 0}
         >
-          <option value="">{assets.length === 0 ? "本书暂无引用附件" : "选择书内附件"}</option>
+          <option value="">
+            {assets.length === 0 ? "本书暂无可收录的非纯文本附件" : "选择书内附件"}
+          </option>
           {assets.map((asset) => (
             <option key={asset.hash} value={asset.hash}>
               {asset.original_name}
@@ -364,8 +401,9 @@ export default function FileChainPanel({
           className="button-secondary chain-add-button"
           onClick={() => void handle_import_local()}
           disabled={busy}
+          title="仅导入音视频/图片/PDF 等非纯文本文件；.txt/.md/源码等纯文本文件会被跳过"
         >
-          {busy ? "处理中…" : "导入本地文件…"}
+          {busy ? "处理中…" : "导入本地文件（自动跳过纯文本）…"}
         </button>
       </div>
     </div>

@@ -1,5 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AssetMeta, FileChain } from "./types";
+import type { AssetMeta, DocumentSummary, FileChain } from "./types";
+
+// 获取书籍内可加入文件链的超文本文档（纯文本文件不返回）
+export function file_chain_candidates(book_id: string): Promise<DocumentSummary[]> {
+  return invoke<DocumentSummary[]>("file_chain_candidates", { book_id });
+}
 
 // 获取指定书籍的文件链
 export function file_chain_get(book_id: string): Promise<FileChain> {
@@ -24,7 +29,7 @@ export function file_chain_add_attachment(
   return invoke<FileChain>("file_chain_add_attachment", { book_id, asset_hash, title });
 }
 
-// 自动扫描书籍内文档并建立文件链（mode: append 追加缺失 / rebuild 重建文档链）
+// 自动扫描书籍内超文本文档并建立文件链（mode: append 追加缺失 / rebuild 重建文档链）
 export function file_chain_scan(book_id: string, mode: "append" | "rebuild" = "append"): Promise<FileChain> {
   return invoke<FileChain>("file_chain_scan", { book_id, mode });
 }

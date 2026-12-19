@@ -3,7 +3,7 @@ import { bookmark_set_documents } from "../../shared/ipc/bookmark";
 import { parse_app_error } from "../../shared/ipc/error";
 import type { Bookmark } from "../../shared/ipc/types";
 import { use_now } from "../../shared/hooks/use_now";
-import { compute_countdown } from "../../shared/utils/countdown";
+import { compute_countdown, compute_countup } from "../../shared/utils/countdown";
 import "./DocumentBookmarks.css";
 
 interface DocumentBookmarksProps {
@@ -60,7 +60,9 @@ export default function DocumentBookmarks({
               const countdown =
                 bookmark.kind === "countdown"
                   ? compute_countdown(new Date(now), bookmark.start_at, bookmark.end_at, bookmark.deadline_at)
-                  : null;
+                  : bookmark.kind === "countup"
+                    ? compute_countup(new Date(now), bookmark.start_at, bookmark.end_at)
+                    : null;
               return (
                 <span
                   key={bookmark.id}

@@ -519,6 +519,24 @@ fn dispatch_file_chain_lifecycle() {
         json!({ "book_id": book_id, "title": "链文档" }).to_string().as_bytes(),
     ));
     let document_id = document["id"].as_str().expect("缺少文档 ID").to_string();
+    // 写入标题结构，使文档成为超文本内容
+    assert_ok(dispatch(
+        &state,
+        "PUT",
+        &format!("/api/v1/documents/{document_id}"),
+        "",
+        json!({
+            "title": "链文档",
+            "content": {
+                "type": "doc",
+                "content": [
+                    { "type": "heading", "attrs": { "level": 1 }, "content": [{ "type": "text", "text": "第一节" }] }
+                ]
+            }
+        })
+        .to_string()
+        .as_bytes(),
+    ));
 
     // 添加文档链项（带锚点）
     let chain = assert_ok(dispatch(
@@ -591,12 +609,31 @@ fn dispatch_file_chain_scan_and_shortcut_words() {
         r#"{"name":"扫描书"}"#.as_bytes(),
     ));
     let book_id = book["id"].as_str().expect("缺少书籍 ID").to_string();
-    assert_ok(dispatch(
+    let scan_doc = assert_ok(dispatch(
         &state,
         "POST",
         "/api/v1/documents",
         "",
         json!({ "book_id": book_id, "title": "扫描文档" }).to_string().as_bytes(),
+    ));
+    let scan_doc_id = scan_doc["id"].as_str().expect("缺少文档 ID").to_string();
+    // 写入标题结构使其成为超文本内容
+    assert_ok(dispatch(
+        &state,
+        "PUT",
+        &format!("/api/v1/documents/{scan_doc_id}"),
+        "",
+        json!({
+            "title": "扫描文档",
+            "content": {
+                "type": "doc",
+                "content": [
+                    { "type": "heading", "attrs": { "level": 1 }, "content": [{ "type": "text", "text": "标题" }] }
+                ]
+            }
+        })
+        .to_string()
+        .as_bytes(),
     ));
     // 无请求体的自动扫描应默认追加模式
     let scanned = assert_ok(dispatch(
@@ -607,6 +644,15 @@ fn dispatch_file_chain_scan_and_shortcut_words() {
         b"",
     ));
     assert_eq!(scanned["items"].as_array().expect("应返回链项数组").len(), 1);
+    // 候选文档列表应包含超文本文档
+    let candidates = assert_ok(dispatch(
+        &state,
+        "GET",
+        &format!("/api/v1/books/{book_id}/file-chain/candidates"),
+        "",
+        b"",
+    ));
+    assert_eq!(candidates.as_array().expect("应返回数组").len(), 1);
     // 重建模式
     let rebuilt = assert_ok(dispatch(
         &state,

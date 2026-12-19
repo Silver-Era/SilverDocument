@@ -397,6 +397,11 @@ pub fn dispatch(
         ("GET", ["books", book_id, "file-chain"]) => service_result(
             state.with_session(|session| file_chain_service::get_file_chain(session, book_id)),
         ),
+        ("GET", ["books", book_id, "file-chain", "candidates"]) => service_result(
+            state.with_session(|session| {
+                file_chain_service::list_hypertext_documents(session, book_id)
+            }),
+        ),
         ("POST", ["books", book_id, "file-chain", "documents"]) => match body_object(body) {
             Ok(map) => match (required_str(&map, "document_id"), optional_str(&map, "anchor")) {
                 (Ok(document_id), Ok(anchor)) => service_result(state.with_session(|session| {

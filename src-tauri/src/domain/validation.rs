@@ -96,17 +96,21 @@ pub fn empty_document_content() -> Value {
     json!({ "type": "doc", "content": [{ "type": "paragraph" }] })
 }
 
-// 书签类型：普通标签书签与倒计时书签
+// 书签类型：普通标签书签、倒计时书签与正计时书签
 pub const BOOKMARK_KIND_TAG: &str = "tag";
 pub const BOOKMARK_KIND_COUNTDOWN: &str = "countdown";
+pub const BOOKMARK_KIND_COUNTUP: &str = "countup";
 
 // 规范化书签类型
 pub fn normalize_bookmark_kind(raw: &str) -> Result<String, AppError> {
     let trimmed = raw.trim();
-    // 仅支持普通标签与倒计时两种书签形式
-    if trimmed != BOOKMARK_KIND_TAG && trimmed != BOOKMARK_KIND_COUNTDOWN {
+    // 仅支持普通标签、倒计时与正计时三种书签形式
+    if trimmed != BOOKMARK_KIND_TAG
+        && trimmed != BOOKMARK_KIND_COUNTDOWN
+        && trimmed != BOOKMARK_KIND_COUNTUP
+    {
         return Err(AppError::Validation(format!(
-            "未知书签类型：{raw}（仅支持 tag 或 countdown）"
+            "未知书签类型：{raw}（仅支持 tag、countdown 或 countup）"
         )));
     }
     Ok(trimmed.to_string())
@@ -182,22 +186,44 @@ pub fn normalize_bookmark_times(
     if kind == BOOKMARK_KIND_TAG {
         return Ok((None, None, None));
     }
-    let parse_time = |raw: Option<String>, field: &str| -> Result<chrono::DateTime<chrono::Utc>, AppError> {
+    let format = |time: chrono::DateTime<chrono::Utc>| {
+        time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    };
+    let parse_optional_time = |raw: Option<String>,
+                               field: &str|
+     -> Result<Option<chrono::DateTime<chrono::Utc>>, AppError> {
         let value = raw.unwrap_or_default();
         let trimmed = value.trim();
-        // 倒计时书签必须提供完整时间
+        // 空字符串视为未提供该时间
         if trimmed.is_empty() {
-            return Err(AppError::Validation(format!(
-                "倒计时书签缺少{field}"
-            )));
+            return Ok(None);
         }
         chrono::DateTime::parse_from_rfc3339(trimmed)
-            .map(|time| time.with_timezone(&chrono::Utc))
+            .map(|time| Some(time.with_timezone(&chrono::Utc)))
             .map_err(|_| AppError::Validation(format!("{field}格式非法：{trimmed}")))
     };
-    let start = parse_time(start_at, "开始时间")?;
-    let end = parse_time(end_at, "结束时间")?;
-    let deadline = parse_time(deadline_at, "截止时间")?;
+    // 正计时书签：开始时间必填，结束时间可选，不使用截止时间
+    if kind == BOOKMARK_KIND_COUNTUP {
+        let start = parse_optional_time(start_at, "开始时间")?
+            .ok_or_else(|| AppError::Validation("正计时书签缺少开始时间".to_string()))?;
+        let end = parse_optional_time(end_at, "结束时间")?;
+        // 若提供结束时间，则不得早于开始时间
+        if let Some(end_time) = end {
+            if start > end_time {
+                return Err(AppError::Validation(
+                    "正计时书签结束时间不能早于开始时间".to_string(),
+                ));
+            }
+        }
+        return Ok((Some(format(start)), end.map(format), None));
+    }
+    let parse_required_time = |raw: Option<String>, field: &str| -> Result<chrono::DateTime<chrono::Utc>, AppError> {
+        parse_optional_time(raw, field)?
+            .ok_or_else(|| AppError::Validation(format!("倒计时书签缺少{field}")))
+    };
+    let start = parse_required_time(start_at, "开始时间")?;
+    let end = parse_required_time(end_at, "结束时间")?;
+    let deadline = parse_required_time(deadline_at, "截止时间")?;
     // 开始时间不得晚于结束时间
     if start > end {
         return Err(AppError::Validation(
@@ -210,8 +236,5 @@ pub fn normalize_bookmark_times(
             "倒计时书签开始时间不能晚于截止时间".to_string(),
         ));
     }
-    let format = |time: chrono::DateTime<chrono::Utc>| {
-        time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-    };
     Ok((Some(format(start)), Some(format(end)), Some(format(deadline))))
 }

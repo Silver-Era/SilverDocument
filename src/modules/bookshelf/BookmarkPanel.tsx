@@ -10,6 +10,7 @@ import type { Bookmark } from "../../shared/ipc/types";
 import { use_now } from "../../shared/hooks/use_now";
 import {
   compute_countdown,
+  compute_countup,
   format_bookmark_time,
   from_datetime_local_value,
   to_datetime_local_value,
@@ -36,7 +37,7 @@ export default function BookmarkPanel({ book_id, bookmarks, on_refresh }: Bookma
   const [name, set_name] = useState("");
   const [tags_input, set_tags_input] = useState("");
   const [color, set_color] = useState(BOOKMARK_COLORS[0]);
-  const [kind, set_kind] = useState<"tag" | "countdown">("tag");
+  const [kind, set_kind] = useState<"tag" | "countdown" | "countup">("tag");
   const [description, set_description] = useState("");
   const [start_local, set_start_local] = useState("");
   const [end_local, set_end_local] = useState("");
@@ -70,7 +71,13 @@ export default function BookmarkPanel({ book_id, bookmarks, on_refresh }: Bookma
     set_name(bookmark.name);
     set_tags_input(bookmark.tags.join("、"));
     set_color(bookmark.color || BOOKMARK_COLORS[0]);
-    set_kind(bookmark.kind === "countdown" ? "countdown" : "tag");
+    set_kind(
+      bookmark.kind === "countdown"
+        ? "countdown"
+        : bookmark.kind === "countup"
+          ? "countup"
+          : "tag",
+    );
     set_description(bookmark.description);
     set_start_local(to_datetime_local_value(bookmark.start_at));
     set_end_local(to_datetime_local_value(bookmark.end_at));
@@ -93,13 +100,30 @@ export default function BookmarkPanel({ book_id, bookmarks, on_refresh }: Bookma
       set_error("请填写书签名称");
       return;
     }
-    const start_at = kind === "countdown" ? from_datetime_local_value(start_local) : null;
-    const end_at = kind === "countdown" ? from_datetime_local_value(end_local) : null;
-    const deadline_at = kind === "countdown" ? from_datetime_local_value(deadline_local) : null;
-    // 倒计时书签必须完整填写三个时间
-    if (kind === "countdown" && (!start_at || !end_at || !deadline_at)) {
-      set_error("倒计时书签需要填写开始、结束与截止时间");
-      return;
+    let start_at: string | null = null;
+    let end_at: string | null = null;
+    let deadline_at: string | null = null;
+    if (kind === "countdown") {
+      start_at = from_datetime_local_value(start_local);
+      end_at = from_datetime_local_value(end_local);
+      deadline_at = from_datetime_local_value(deadline_local);
+      // 倒计时书签必须完整填写三个时间
+      if (!start_at || !end_at || !deadline_at) {
+        set_error("倒计时书签需要填写开始、结束与截止时间");
+        return;
+      }
+    } else if (kind === "countup") {
+      start_at = from_datetime_local_value(start_local);
+      end_at = from_datetime_local_value(end_local);
+      // 正计时书签必须填写开始时间，结束时间可选
+      if (!start_at) {
+        set_error("正计时书签需要填写开始时间");
+        return;
+      }
+      if (end_at && new Date(end_at).getTime() < new Date(start_at).getTime()) {
+        set_error("正计时书签结束时间不能早于开始时间");
+        return;
+      }
     }
     set_busy(true);
     set_error(null);
@@ -188,11 +212,20 @@ export default function BookmarkPanel({ book_id, bookmarks, on_refresh }: Bookma
           <select
             className="panel-input"
             value={kind}
-            onChange={(event) => set_kind(event.target.value === "countdown" ? "countdown" : "tag")}
+            onChange={(event) =>
+              set_kind(
+                event.target.value === "countdown"
+                  ? "countdown"
+                  : event.target.value === "countup"
+                    ? "countup"
+                    : "tag",
+              )
+            }
             disabled={busy}
           >
             <option value="tag">标签书签</option>
             <option value="countdown">倒计时书签</option>
+            <option value="countup">正计时书签</option>
           </select>
           <div className="bookmark-color-list">
             {BOOKMARK_COLORS.map((item) => (
@@ -242,6 +275,30 @@ export default function BookmarkPanel({ book_id, bookmarks, on_refresh }: Bookma
             </label>
           </div>
         )}
+        {kind === "countup" && (
+          <div className="bookmark-time-fields">
+            <label>
+              <span>开始时间（正计时起点）</span>
+              <input
+                type="datetime-local"
+                className="panel-input"
+                value={start_local}
+                onChange={(event) => set_start_local(event.target.value)}
+                disabled={busy}
+              />
+            </label>
+            <label>
+              <span>结束时间（可选，留空持续计时）</span>
+              <input
+                type="datetime-local"
+                className="panel-input"
+                value={end_local}
+                onChange={(event) => set_end_local(event.target.value)}
+                disabled={busy}
+              />
+            </label>
+          </div>
+        )}
         <input
           type="text"
           className="panel-input"
@@ -269,7 +326,11 @@ export default function BookmarkPanel({ book_id, bookmarks, on_refresh }: Bookma
             const countdown =
               bookmark.kind === "countdown"
                 ? compute_countdown(new Date(now), bookmark.start_at, bookmark.end_at, bookmark.deadline_at)
-                : null;
+                : bookmark.kind === "countup"
+                  ? compute_countup(new Date(now), bookmark.start_at, bookmark.end_at)
+                  : null;
+            const kind_label =
+              bookmark.kind === "countdown" ? "倒计时" : bookmark.kind === "countup" ? "正计时" : "标签";
             return (
               <div
                 key={bookmark.id}
@@ -278,9 +339,7 @@ export default function BookmarkPanel({ book_id, bookmarks, on_refresh }: Bookma
               >
                 <div className="bookmark-card-head">
                   <span className="bookmark-card-name">{bookmark.name}</span>
-                  <span className="bookmark-kind-badge">
-                    {bookmark.kind === "countdown" ? "倒计时" : "标签"}
-                  </span>
+                  <span className="bookmark-kind-badge">{kind_label}</span>
                 </div>
                 {bookmark.tags.length > 0 && (
                   <div className="bookmark-tags">
@@ -302,6 +361,15 @@ export default function BookmarkPanel({ book_id, bookmarks, on_refresh }: Bookma
                     {format_bookmark_time(bookmark.end_at)}
                     <br />
                     截止 {format_bookmark_time(bookmark.deadline_at)}
+                  </div>
+                )}
+                {bookmark.kind === "countup" && (
+                  <div className="bookmark-period" title="从开始时间正向累计；若设置结束时间则到达后停止计时">
+                    开始 {format_bookmark_time(bookmark.start_at)}
+                    <br />
+                    {bookmark.end_at
+                      ? `结束 ${format_bookmark_time(bookmark.end_at)}`
+                      : "持续计时中（未设置结束时间）"}
                   </div>
                 )}
                 {bookmark.description && (

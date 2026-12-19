@@ -2,7 +2,7 @@ use crate::domain::model::Bookmark;
 use crate::domain::validation::{
     normalize_bookmark_color, normalize_bookmark_description, normalize_bookmark_kind,
     normalize_bookmark_tags, normalize_bookmark_times, normalize_required_name,
-    BOOKMARK_KIND_COUNTDOWN,
+    BOOKMARK_KIND_COUNTDOWN, BOOKMARK_KIND_COUNTUP,
 };
 use crate::infra::error::AppError;
 use crate::infra::id::validate_id;
@@ -97,7 +97,7 @@ pub fn update_bookmark(
     let target_kind = normalize_bookmark_kind(
         patch.kind.as_deref().unwrap_or(bookmark.kind.as_str()),
     )?;
-    let times = if target_kind == BOOKMARK_KIND_COUNTDOWN {
+    let times = if target_kind == BOOKMARK_KIND_COUNTDOWN || target_kind == BOOKMARK_KIND_COUNTUP {
         normalize_bookmark_times(
             &target_kind,
             patch.start_at.or_else(|| bookmark.start_at.clone()),
@@ -276,6 +276,8 @@ fn format_bookmark_label(bookmark: &Bookmark) -> String {
     }
     if bookmark.kind == BOOKMARK_KIND_COUNTDOWN {
         parts.push("倒计时".to_string());
+    } else if bookmark.kind == BOOKMARK_KIND_COUNTUP {
+        parts.push("正计时".to_string());
     }
     if parts.is_empty() {
         bookmark.name.clone()
