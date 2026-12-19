@@ -2,6 +2,7 @@ import { useState } from "react";
 import { parse_app_error } from "../../shared/ipc/error";
 import { search_query } from "../../shared/ipc/search";
 import type { SearchRecord } from "../../shared/ipc/types";
+import { format_time } from "../../shared/utils/format";
 import "./SearchView.css";
 
 // 文档类型中文标签
@@ -10,11 +11,6 @@ const KIND_LABELS: Record<string, string> = {
   document: "文档",
   note: "小记",
 };
-
-// 将 ISO 时间裁剪为便于阅读的日期时间
-function format_time(value: string): string {
-  return value.replace("T", " ").slice(0, 16);
-}
 
 interface SearchViewProps {
   on_open_result?: (record: SearchRecord) => void;

@@ -3,12 +3,8 @@ import { parse_app_error } from "../../shared/ipc/error";
 import { note_create, note_delete, note_list, note_load, note_save } from "../../shared/ipc/note";
 import type { NoteRecord, NoteSummary } from "../../shared/ipc/types";
 import DocumentEditor from "../editor/DocumentEditor";
+import { format_time } from "../../shared/utils/format";
 import "./NotesView.css";
-
-// 将 ISO 时间裁剪为便于阅读的日期时间
-function format_time(value: string): string {
-  return value.replace("T", " ").slice(0, 16);
-}
 
 interface NotesViewProps {
   focus_note_id?: string | null;

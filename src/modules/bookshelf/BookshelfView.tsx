@@ -11,12 +11,8 @@ import {
 import { parse_app_error } from "../../shared/ipc/error";
 import type { BookTreeNode, DocumentRecord, DocumentSummary } from "../../shared/ipc/types";
 import DocumentEditor from "../editor/DocumentEditor";
+import { format_time } from "../../shared/utils/format";
 import "./BookshelfView.css";
-
-// 将 ISO 时间裁剪为便于阅读的日期时间
-function format_time(value: string): string {
-  return value.replace("T", " ").slice(0, 16);
-}
 
 // 收集指定子树全部节点 ID
 function collect_subtree_ids(node: BookTreeNode, out: Set<string>) {

@@ -1,6 +1,7 @@
 import { Node, mergeAttributes } from "@tiptap/core";
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { format_size } from "../../shared/utils/format";
 import "./attachment_node.css";
 
 // 附件节点属性
@@ -10,19 +11,6 @@ interface AttachmentAttrs {
   mime: string;
   size: number;
   ext: string;
-}
-
-// 格式化文件大小
-function format_size(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0)
-    return "未知大小";
-  if (bytes < 1024)
-    return `${bytes} B`;
-  if (bytes < 1024 * 1024)
-    return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024)
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 // 生成附件自定义协议地址
