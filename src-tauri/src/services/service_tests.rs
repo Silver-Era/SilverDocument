@@ -316,6 +316,52 @@ fn document_lifecycle_syncs_index_and_files() {
 }
 
 #[test]
+fn move_document_updates_file_location_and_index() {
+    let (dir, state) = temp_state();
+    create_library_in(dir.path(), &state);
+    let (source_book, target_book, document) = state
+        .with_session(|session| {
+            let source = book_service::create_book(session, None, "源书籍")?;
+            let target = book_service::create_book(session, None, "目标书籍")?;
+            let document = document_service::create_document(session, &source.id, None, "迁移文档")?;
+            Ok((source, target, document))
+        })
+        .expect("准备数据失败");
+
+    let moved = state
+        .with_session(|session| {
+            document_service::move_document(session, &document.id, &target_book.id, None)
+        })
+        .expect("移动文档失败");
+    assert_eq!(moved.book_id, target_book.id);
+    assert_eq!(moved.id, document.id);
+
+    let source_docs = state
+        .with_session(|session| document_service::list_documents(session, &source_book.id))
+        .expect("列出源书籍文档失败");
+    assert!(source_docs.is_empty());
+    let target_docs = state
+        .with_session(|session| document_service::list_documents(session, &target_book.id))
+        .expect("列出目标书籍文档失败");
+    assert_eq!(target_docs.len(), 1);
+    assert_eq!(target_docs[0].id, document.id);
+    let indexed_book = state
+        .with_session(|session| session.index.document_book_id(&document.id))
+        .expect("查询文档索引失败");
+    assert_eq!(indexed_book, Some(target_book.id.clone()));
+
+    let loaded = state
+        .with_session(|session| document_service::load_document(session, &document.id))
+        .expect("读取移动后文档失败");
+    assert_eq!(loaded.book_id, target_book.id);
+
+    let missing_target = state.with_session(|session| {
+        document_service::move_document(session, &document.id, "missing-book", None)
+    });
+    assert_error_code(missing_target, "io");
+}
+
+#[test]
 fn save_document_rejects_invalid_content_and_keeps_original() {
     let (dir, state) = temp_state();
     create_library_in(dir.path(), &state);

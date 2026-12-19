@@ -83,6 +83,33 @@ pub fn save_document(
     Ok(document)
 }
 
+// 移动文档到指定书籍（可选指定书籍内部节点）
+pub fn move_document(
+    session: &mut LibrarySession,
+    id: &str,
+    target_book_id: &str,
+    parent_node_id: Option<String>,
+) -> Result<Document, AppError> {
+    let old_book_id = find_document_book_id(session, id)?;
+    // 目标书籍必须存在
+    session.store.load_book(target_book_id)?;
+    let mut document = session.store.load_document(&old_book_id, id)?;
+    // 校验目标节点 ID 格式
+    if let Some(node_id) = &parent_node_id {
+        crate::infra::id::validate_id(node_id)?;
+    }
+    document.book_id = target_book_id.to_string();
+    document.parent_node_id = parent_node_id;
+    document.updated_at = now_iso8601();
+    session.store.save_document(&document)?;
+    // 跨书移动时清理旧文件
+    if old_book_id != target_book_id {
+        session.store.delete_document(&old_book_id, id)?;
+    }
+    session.index.upsert_document(&document)?;
+    Ok(document)
+}
+
 // 删除文档
 pub fn delete_document(session: &mut LibrarySession, id: &str) -> Result<(), AppError> {
     let book_id = find_document_book_id(session, id)?;

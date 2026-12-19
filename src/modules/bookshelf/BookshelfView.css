@@ -251,6 +251,24 @@
   font-size: 12px;
 }
 
+.doc-move-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border);
+}
+
+.doc-move-row select {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  outline: none;
+}
+
 .doc-editor-panel {
   background: #fff;
 }

@@ -44,6 +44,19 @@ pub fn document_save(
     state.with_session(|session| document_service::save_document(session, &id, title, content))
 }
 
+// 移动文档到指定书籍
+#[tauri::command(rename_all = "snake_case")]
+pub fn document_move(
+    state: State<'_, AppState>,
+    id: String,
+    book_id: String,
+    parent_node_id: Option<String>,
+) -> Result<Document, AppError> {
+    state.with_session(|session| {
+        document_service::move_document(session, &id, &book_id, parent_node_id)
+    })
+}
+
 // 删除文档
 #[tauri::command(rename_all = "snake_case")]
 pub fn document_delete(state: State<'_, AppState>, id: String) -> Result<(), AppError> {

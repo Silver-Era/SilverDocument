@@ -60,6 +60,7 @@ pub fn run() {
             commands::document::document_list,
             commands::document::document_load,
             commands::document::document_save,
+            commands::document::document_move,
             commands::document::document_delete,
             commands::note::note_list,
             commands::note::note_create,

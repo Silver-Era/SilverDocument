@@ -5,6 +5,7 @@ import {
   document_delete,
   document_list,
   document_load,
+  document_move,
   document_save,
 } from "../../shared/ipc/document";
 import { parse_app_error } from "../../shared/ipc/error";
@@ -36,6 +37,19 @@ function collect_parent_options(
       continue;
     acc.push({ id: node.id, name: node.name, depth });
     collect_parent_options(node.children, excluded, depth + 1, acc);
+  }
+  return acc;
+}
+
+// 展平全部书籍选项（用于移动文档）
+function collect_all_books(
+  nodes: BookTreeNode[],
+  depth = 0,
+  acc: { id: string; name: string; depth: number }[] = [],
+): { id: string; name: string; depth: number }[] {
+  for (const node of nodes) {
+    acc.push({ id: node.id, name: node.name, depth });
+    collect_all_books(node.children, depth + 1, acc);
   }
   return acc;
 }
@@ -130,6 +144,8 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
   const [edit_description, set_edit_description] = useState("");
   // 移动目标父书籍（空串表示书架顶层）
   const [move_target, set_move_target] = useState("");
+  // 文档移动目标书籍
+  const [doc_move_target, set_doc_move_target] = useState("");
   // 新建文档标题
   const [new_doc_title, set_new_doc_title] = useState("");
   // 操作进行中标记
@@ -252,6 +268,27 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
         return collect_parent_options(tree, excluded);
       })()
     : [];
+
+  // 全部书籍选项（用于移动文档）
+  const all_book_options = collect_all_books(tree);
+
+  // 移动当前选中文档到其他书籍
+  async function handle_move_document() {
+    if (!selected_doc_id || !selected_book_id || !doc_move_target)
+      return;
+    set_busy(true);
+    set_error(null);
+    try {
+      await document_move(selected_doc_id, doc_move_target, null);
+      set_selected_doc_id(null);
+      set_doc_move_target("");
+      await load_documents(selected_book_id);
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    } finally {
+      set_busy(false);
+    }
+  }
 
   // 保存书籍名称与简介
   async function handle_save_book_info() {
@@ -588,6 +625,30 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
                         </li>
                       ))}
                     </ul>
+                  )}
+                  {selected_doc_id && (
+                    <div className="doc-move-row">
+                      <select
+                        value={doc_move_target}
+                        onChange={(event) => set_doc_move_target(event.target.value)}
+                        disabled={busy}
+                      >
+                        <option value="">移动到书籍…</option>
+                        {all_book_options.map((option) => (
+                          <option key={option.id} value={option.id}>
+                            {"　".repeat(option.depth) + option.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="button-secondary"
+                        onClick={handle_move_document}
+                        disabled={busy || !doc_move_target}
+                      >
+                        移动
+                      </button>
+                    </div>
                   )}
                 </aside>
 
