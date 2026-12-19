@@ -1,6 +1,6 @@
 use crate::domain::model::{AssetMeta, Document, Note};
 use crate::infra::error::AppError;
-use crate::services::library_service::{self, AppState, LibraryInfo};
+use crate::services::library_service::{self, AppState, LibraryInfo, LibrarySession};
 use crate::services::{
     asset_service, book_service, document_service, note_service, search_service,
 };
@@ -48,6 +48,20 @@ fn create_library_sets_current_session_and_recent_entry() {
     assert_eq!(recent.len(), 1);
     assert_eq!(recent[0].root, info.root);
     assert!(state.recent_file().exists());
+}
+
+#[test]
+fn library_session_lock_prevents_concurrent_open() {
+    let (dir, state) = temp_state();
+    let info = create_library_in(dir.path(), &state);
+    let root_path = Path::new(&info.root);
+
+    // 当前会话仍持有锁时，另一个会话打开同库应冲突
+    assert_error_code(LibrarySession::open(root_path), "conflict");
+    // 关闭会话释放锁后应可重新打开
+    library_service::close_library(&state).expect("关闭会话失败");
+    let reopened = LibrarySession::open(root_path).expect("关闭后重新打开失败");
+    drop(reopened);
 }
 
 #[test]

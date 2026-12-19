@@ -5,6 +5,7 @@ use crate::storage::atomic::{read_json, write_json_atomic};
 use crate::storage::file_store::FileStore;
 use crate::storage::index::IndexStore;
 use serde::{Deserialize, Serialize};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -32,12 +33,16 @@ pub struct LibrarySession {
     pub store: FileStore,
     pub index: IndexStore,
     pub library: Library,
+    // 进程存活期间持有的文档库锁，防止多实例并发写入
+    _lock: File,
 }
 
 impl LibrarySession {
     // 创建新文档库并初始化索引
     pub fn create(root: &Path, name: &str) -> Result<Self, AppError> {
         let store = FileStore::new(root);
+        store.paths().ensure_layout()?;
+        let lock = acquire_library_lock(&store.paths().lock_file())?;
         let library = store.create_library(name)?;
         let index = IndexStore::open(&store.paths().index_file())?;
         let mut session = Self {
@@ -45,6 +50,7 @@ impl LibrarySession {
             store,
             index,
             library,
+            _lock: lock,
         };
         // 初始化索引元数据，使索引与新建文档库匹配
         session.index.rebuild_from_files(&session.store)?;
@@ -55,12 +61,14 @@ impl LibrarySession {
     pub fn open(root: &Path) -> Result<Self, AppError> {
         let store = FileStore::new(root);
         let library = store.open_library()?;
+        let lock = acquire_library_lock(&store.paths().lock_file())?;
         let index = IndexStore::open(&store.paths().index_file())?;
         let mut session = Self {
             root: root.to_path_buf(),
             store,
             index,
             library,
+            _lock: lock,
         };
         // 索引与当前文档库不匹配时从文件真源重建
         if !session.index.is_current_for(&session.library.id)? {
@@ -175,6 +183,24 @@ pub fn close_library(state: &AppState) -> Result<(), AppError> {
 // 获取最近打开的文档库列表
 pub fn recent_libraries(state: &AppState) -> Result<Vec<RecentEntry>, AppError> {
     read_recent(state.recent_file())
+}
+
+// 获取文档库独占锁（进程退出或会话关闭时自动释放）
+fn acquire_library_lock(path: &Path) -> Result<File, AppError> {
+    let file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|err| AppError::io(path, err))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(AppError::Conflict(format!(
+            "文档库正被另一个实例使用：{}",
+            path.display()
+        ))),
+        Err(TryLockError::Error(err)) => Err(AppError::io(path, err)),
+    }
 }
 
 // 规范化文档库根目录字符串
