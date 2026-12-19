@@ -1,3 +1,4 @@
+pub mod api;
 mod commands;
 pub mod domain;
 pub mod infra;
@@ -41,7 +42,12 @@ pub fn run() {
         .setup(|app| {
             // 最近文档库记录保存在应用配置目录
             let config_dir = app.path().app_config_dir()?;
-            app.manage(AppState::new(config_dir.join("recent_libraries.json")));
+            let state = AppState::new(config_dir.join("recent_libraries.json"));
+            app.manage(state.clone());
+            // GUI 模式下自动启动本地控制协议服务（仅 127.0.0.1 + Token，失败不阻塞界面）
+            if let Err(err) = api::server::start_api_server(state, config_dir) {
+                eprintln!("启动本地控制 API 失败：{err}");
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -79,4 +85,23 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("启动白银纪事失败");
+}
+
+// 无窗口纯应答模式：仅启动本地 HTTP 控制服务
+pub fn run_api_mode() {
+    let config_dir = api::server::default_config_dir();
+    let state = AppState::new(config_dir.join("recent_libraries.json"));
+    match api::server::start_api_server(state, config_dir) {
+        Ok(info) => {
+            println!("SilverDocument API listening on http://127.0.0.1:{}", info.port);
+            println!("Token file: {}", info.token_file.display());
+            loop {
+                std::thread::park();
+            }
+        }
+        Err(err) => {
+            eprintln!("启动本地控制 API 失败：{err}");
+            std::process::exit(1);
+        }
+    }
 }

@@ -7,7 +7,7 @@ use crate::storage::index::IndexStore;
 use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 // 最近文档库记录上限
 const MAX_RECENT: usize = 10;
@@ -86,8 +86,14 @@ impl LibrarySession {
     }
 }
 
-// 应用运行状态：当前文档库会话与最近文档库记录
+// 应用运行状态：当前文档库会话与最近文档库记录（可克隆共享给 IPC 与本地 HTTP 服务）
+#[derive(Clone)]
 pub struct AppState {
+    inner: Arc<AppStateInner>,
+}
+
+// 应用运行状态内部数据
+struct AppStateInner {
     recent_file: PathBuf,
     session: Mutex<Option<LibrarySession>>,
 }
@@ -96,14 +102,16 @@ impl AppState {
     // 创建应用状态
     pub fn new(recent_file: PathBuf) -> Self {
         Self {
-            recent_file,
-            session: Mutex::new(None),
+            inner: Arc::new(AppStateInner {
+                recent_file,
+                session: Mutex::new(None),
+            }),
         }
     }
 
     // 获取最近记录文件路径
     pub fn recent_file(&self) -> &Path {
-        &self.recent_file
+        &self.inner.recent_file
     }
 
     // 在当前会话上执行操作，未打开文档库时返回冲突错误
@@ -112,6 +120,7 @@ impl AppState {
         action: impl FnOnce(&mut LibrarySession) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
         let mut guard = self
+            .inner
             .session
             .lock()
             .map_err(|_| AppError::database("文档库会话锁异常"))?;
@@ -124,6 +133,7 @@ impl AppState {
     // 读取当前会话信息
     pub fn current_info(&self) -> Result<Option<LibraryInfo>, AppError> {
         let guard = self
+            .inner
             .session
             .lock()
             .map_err(|_| AppError::database("文档库会话锁异常"))?;
@@ -134,6 +144,7 @@ impl AppState {
     fn replace_session(&self, session: LibrarySession) -> Result<LibraryInfo, AppError> {
         let info = session.info();
         let mut guard = self
+            .inner
             .session
             .lock()
             .map_err(|_| AppError::database("文档库会话锁异常"))?;
@@ -144,6 +155,7 @@ impl AppState {
     // 关闭当前会话
     fn close_session(&self) -> Result<(), AppError> {
         let mut guard = self
+            .inner
             .session
             .lock()
             .map_err(|_| AppError::database("文档库会话锁异常"))?;

@@ -1,0 +1,460 @@
+use crate::infra::error::AppError;
+use crate::services::library_service::AppState;
+use crate::services::{
+    asset_service, book_service, directory_service, document_service, library_service,
+    note_service, search_service,
+};
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+
+// HTTP 接口响应
+#[derive(Debug, Clone)]
+pub struct ApiResponse {
+    pub status: u16,
+    pub content_type: &'static str,
+    pub body: Vec<u8>,
+}
+
+impl ApiResponse {
+    // 成功响应：{ "ok": true, "data": ... }
+    pub fn ok<T: Serialize>(data: T) -> Self {
+        let payload = json!({ "ok": true, "data": data });
+        json_response(200, &payload)
+    }
+
+    // 空数据成功响应
+    pub fn ok_null() -> Self {
+        Self::ok(Value::Null)
+    }
+
+    // 错误响应：{ "ok": false, "error": { "code", "message" } }
+    pub fn error(code: &str, message: impl Into<String>, status: u16) -> Self {
+        let payload = json!({
+            "ok": false,
+            "error": { "code": code, "message": message.into() }
+        });
+        json_response(status, &payload)
+    }
+
+    // 由应用错误映射响应
+    pub fn from_app_error(err: &AppError) -> Self {
+        let status = match err.code() {
+            "validation" | "invalid_id" => 400,
+            "not_found" => 404,
+            "conflict" | "unsupported_version" => 409,
+            _ => 500,
+        };
+        Self::error(err.code(), err.message(), status)
+    }
+
+    // 构造 400 错误
+    pub fn bad_request(message: impl Into<String>) -> Self {
+        Self::error("bad_request", message, 400)
+    }
+}
+
+// 序列化 JSON 响应
+fn json_response(status: u16, payload: &Value) -> ApiResponse {
+    let body = serde_json::to_vec(payload).unwrap_or_else(|_| {
+        r#"{"ok":false,"error":{"code":"internal","message":"响应序列化失败"}}"#
+            .as_bytes()
+            .to_vec()
+    });
+    ApiResponse {
+        status,
+        content_type: "application/json; charset=utf-8",
+        body,
+    }
+}
+
+// 解析查询字符串为键值映射
+fn parse_query(query: &str) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let decoded_key = urlencoding::decode(key)
+            .map(|item| item.into_owned())
+            .unwrap_or_else(|_| key.to_string());
+        let decoded_value = urlencoding::decode(value)
+            .map(|item| item.into_owned())
+            .unwrap_or_else(|_| value.to_string());
+        map.insert(decoded_key, decoded_value);
+    }
+    map
+}
+
+// 解析请求体 JSON
+fn parse_body(body: &[u8]) -> Result<Value, ApiResponse> {
+    if body.is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_slice(body)
+        .map_err(|err| ApiResponse::bad_request(format!("请求体不是合法 JSON：{err}")))
+}
+
+// 解析请求体 JSON 对象
+fn body_object(body: &[u8]) -> Result<Map<String, Value>, ApiResponse> {
+    match parse_body(body)? {
+        Value::Object(map) => Ok(map),
+        Value::Null => Ok(Map::new()),
+        _ => Err(ApiResponse::bad_request("请求体必须是 JSON 对象")),
+    }
+}
+
+// 读取必填字符串字段
+fn required_str(map: &Map<String, Value>, key: &str) -> Result<String, ApiResponse> {
+    match map.get(key) {
+        Some(Value::String(value)) => Ok(value.clone()),
+        _ => Err(ApiResponse::bad_request(format!("缺少字符串字段：{key}"))),
+    }
+}
+
+// 读取可选字符串字段
+fn optional_str(map: &Map<String, Value>, key: &str) -> Result<Option<String>, ApiResponse> {
+    match map.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => Ok(Some(value.clone())),
+        _ => Err(ApiResponse::bad_request(format!("字段 {key} 必须是字符串"))),
+    }
+}
+
+// 读取可选字符串数组字段
+fn string_array(map: &Map<String, Value>, key: &str) -> Result<Vec<String>, ApiResponse> {
+    match map.get(key) {
+        Some(Value::Array(items)) => {
+            let mut result = Vec::with_capacity(items.len());
+            for item in items {
+                match item {
+                    Value::String(value) => result.push(value.clone()),
+                    _ => {
+                        return Err(ApiResponse::bad_request(format!(
+                            "字段 {key} 的元素必须是字符串"
+                        )))
+                    }
+                }
+            }
+            Ok(result)
+        }
+        _ => Err(ApiResponse::bad_request(format!(
+            "缺少字符串数组字段：{key}"
+        ))),
+    }
+}
+
+// 读取必填非负整数索引字段
+fn required_index(map: &Map<String, Value>, key: &str) -> Result<usize, ApiResponse> {
+    match map.get(key).and_then(Value::as_u64) {
+        Some(value) => usize::try_from(value)
+            .map_err(|_| ApiResponse::bad_request(format!("字段 {key} 超出范围"))),
+        None => Err(ApiResponse::bad_request(format!("缺少非负整数字段：{key}"))),
+    }
+}
+
+// 统一处理服务结果
+fn service_result<T: Serialize>(result: Result<T, AppError>) -> ApiResponse {
+    match result {
+        Ok(data) => ApiResponse::ok(data),
+        Err(err) => ApiResponse::from_app_error(&err),
+    }
+}
+
+// 路由分发：pure request-response，不依赖 GUI
+pub fn dispatch(
+    state: &AppState,
+    method: &str,
+    path: &str,
+    query: &str,
+    body: &[u8],
+) -> ApiResponse {
+    let segments: Vec<&str> = path
+        .trim_matches('/')
+        .split('/')
+        .filter(|item| !item.is_empty())
+        .collect();
+    if segments.len() < 3 || segments[0] != "api" || segments[1] != "v1" {
+        return ApiResponse::error("not_found", "未知接口", 404);
+    }
+    let route = &segments[2..];
+    let method = method.to_ascii_uppercase();
+    let query_map = parse_query(query);
+
+    match (method.as_str(), route) {
+        // 系统信息
+        ("GET", ["health"]) => ApiResponse::ok(json!({
+            "app_name": "白银纪事",
+            "version": env!("CARGO_PKG_VERSION"),
+            "api_version": "v1"
+        })),
+
+        // 文档库
+        ("POST", ["library", "create"]) => match body_object(body) {
+            Ok(map) => match (required_str(&map, "root"), required_str(&map, "name")) {
+                (Ok(root), Ok(name)) => {
+                    service_result(library_service::create_library(state, &root, &name))
+                }
+                (Err(err), _) | (_, Err(err)) => err,
+            },
+            Err(err) => err,
+        },
+        ("POST", ["library", "open"]) => match body_object(body) {
+            Ok(map) => match required_str(&map, "root") {
+                Ok(root) => service_result(library_service::open_library(state, &root)),
+                Err(err) => err,
+            },
+            Err(err) => err,
+        },
+        ("GET", ["library", "current"]) => {
+            service_result(library_service::current_library(state))
+        }
+        ("POST", ["library", "close"]) => {
+            service_result(library_service::close_library(state).map(|_| Value::Null))
+        }
+        ("GET", ["library", "recent"]) => {
+            service_result(library_service::recent_libraries(state))
+        }
+
+        // 书籍
+        ("GET", ["books"]) => {
+            service_result(state.with_session(book_service::list_books))
+        }
+        ("POST", ["books"]) => match body_object(body) {
+            Ok(map) => match required_str(&map, "name") {
+                Ok(name) => service_result(
+                    state.with_session(|session| book_service::create_book(session, &name)),
+                ),
+                Err(err) => err,
+            },
+            Err(err) => err,
+        },
+        ("POST", ["books", "move"]) => match body_object(body) {
+            Ok(map) => match (required_str(&map, "id"), required_index(&map, "index")) {
+                (Ok(id), Ok(index)) => service_result(
+                    state.with_session(|session| book_service::move_book(session, &id, index)),
+                ),
+                (Err(err), _) | (_, Err(err)) => err,
+            },
+            Err(err) => err,
+        },
+        ("PATCH" | "PUT", ["books", id]) => match body_object(body) {
+            Ok(map) => match (
+                optional_str(&map, "name"),
+                optional_str(&map, "description"),
+            ) {
+                (Ok(name), Ok(description)) => service_result(state.with_session(|session| {
+                    book_service::update_book(session, id, name, description)
+                })),
+                (Err(err), _) | (_, Err(err)) => err,
+            },
+            Err(err) => err,
+        },
+        ("DELETE", ["books", id]) => service_result(
+            state.with_session(|session| book_service::delete_book(session, id))
+                .map(|_| Value::Null),
+        ),
+
+        // 目录
+        ("GET", ["books", book_id, "directories"]) => service_result(
+            state.with_session(|session| directory_service::list_directories(session, book_id)),
+        ),
+        ("POST", ["directories"]) => match body_object(body) {
+            Ok(map) => {
+                let required = (
+                    required_str(&map, "book_id"),
+                    required_str(&map, "name"),
+                );
+                match (required.0, required.1, optional_str(&map, "parent_id"), optional_str(&map, "description")) {
+                    (Ok(book_id), Ok(name), Ok(parent_id), Ok(description)) => {
+                        service_result(state.with_session(|session| {
+                            directory_service::create_directory(
+                                session,
+                                &book_id,
+                                parent_id,
+                                &name,
+                                description,
+                            )
+                        }))
+                    }
+                    (Err(err), _, _, _) | (_, Err(err), _, _) | (_, _, Err(err), _) | (_, _, _, Err(err)) => err,
+                }
+            }
+            Err(err) => err,
+        },
+        ("PATCH" | "PUT", ["directories", id]) => match body_object(body) {
+            Ok(map) => match (
+                optional_str(&map, "name"),
+                optional_str(&map, "description"),
+            ) {
+                (Ok(name), Ok(description)) => service_result(state.with_session(|session| {
+                    directory_service::update_directory(session, id, name, description)
+                })),
+                (Err(err), _) | (_, Err(err)) => err,
+            },
+            Err(err) => err,
+        },
+        ("POST", ["directories", "move"]) => match body_object(body) {
+            Ok(map) => match (
+                required_str(&map, "id"),
+                required_index(&map, "index"),
+                optional_str(&map, "parent_id"),
+            ) {
+                (Ok(id), Ok(index), Ok(parent_id)) => service_result(
+                    state
+                        .with_session(|session| {
+                            directory_service::move_directory(session, &id, parent_id, index)
+                        })
+                        .map(|_| Value::Null),
+                ),
+                (Err(err), _, _) | (_, Err(err), _) | (_, _, Err(err)) => err,
+            },
+            Err(err) => err,
+        },
+        ("DELETE", ["directories", id]) => service_result(
+            state
+                .with_session(|session| directory_service::delete_directory(session, id))
+                .map(|_| Value::Null),
+        ),
+
+        // 文档
+        ("GET", ["books", book_id, "documents"]) => service_result(
+            state.with_session(|session| document_service::list_documents(session, book_id)),
+        ),
+        ("POST", ["documents"]) => match body_object(body) {
+            Ok(map) => match (
+                required_str(&map, "book_id"),
+                optional_str(&map, "directory_id"),
+                optional_str(&map, "title"),
+            ) {
+                (Ok(book_id), Ok(directory_id), Ok(title)) => {
+                    service_result(state.with_session(|session| {
+                        document_service::create_document(
+                            session,
+                            &book_id,
+                            directory_id,
+                            title.as_deref().unwrap_or(""),
+                        )
+                    }))
+                }
+                (Err(err), _, _) | (_, Err(err), _) | (_, _, Err(err)) => err,
+            },
+            Err(err) => err,
+        },
+        ("POST", ["documents", "move"]) => match body_object(body) {
+            Ok(map) => match (
+                required_str(&map, "id"),
+                required_str(&map, "book_id"),
+                optional_str(&map, "directory_id"),
+                required_index(&map, "index"),
+            ) {
+                (Ok(id), Ok(book_id), Ok(directory_id), Ok(index)) => {
+                    service_result(state.with_session(|session| {
+                        document_service::move_document(
+                            session,
+                            &id,
+                            &book_id,
+                            directory_id,
+                            index,
+                        )
+                    }))
+                }
+                (Err(err), _, _, _) | (_, Err(err), _, _) | (_, _, Err(err), _) | (_, _, _, Err(err)) => err,
+            },
+            Err(err) => err,
+        },
+        ("GET", ["documents", id]) => service_result(
+            state.with_session(|session| document_service::load_document(session, id)),
+        ),
+        ("PUT" | "PATCH", ["documents", id]) => match body_object(body) {
+            Ok(map) => match (optional_str(&map, "title"), map.get("content")) {
+                (Ok(title), Some(content)) => service_result(state.with_session(|session| {
+                    document_service::save_document(session, id, title, content.clone())
+                })),
+                (Err(err), _) => err,
+                (_, None) => ApiResponse::bad_request("缺少字段：content"),
+            },
+            Err(err) => err,
+        },
+        ("DELETE", ["documents", id]) => service_result(
+            state
+                .with_session(|session| document_service::delete_document(session, id))
+                .map(|_| Value::Null),
+        ),
+
+        // 小记
+        ("GET", ["notes"]) => {
+            service_result(state.with_session(note_service::list_notes))
+        }
+        ("POST", ["notes"]) => match body_object(body) {
+            Ok(map) => match optional_str(&map, "title") {
+                Ok(title) => service_result(state.with_session(|session| {
+                    note_service::create_note(session, title.as_deref().unwrap_or(""))
+                })),
+                Err(err) => err,
+            },
+            Err(err) => err,
+        },
+        ("GET", ["notes", id]) => service_result(
+            state.with_session(|session| note_service::load_note(session, id)),
+        ),
+        ("PUT" | "PATCH", ["notes", id]) => match body_object(body) {
+            Ok(map) => match (optional_str(&map, "title"), map.get("content")) {
+                (Ok(title), Some(content)) => service_result(state.with_session(|session| {
+                    note_service::save_note(session, id, title, content.clone())
+                })),
+                (Err(err), _) => err,
+                (_, None) => ApiResponse::bad_request("缺少字段：content"),
+            },
+            Err(err) => err,
+        },
+        ("DELETE", ["notes", id]) => service_result(
+            state
+                .with_session(|session| note_service::delete_note(session, id))
+                .map(|_| Value::Null),
+        ),
+
+        // 附件
+        ("POST", ["assets", "import"]) => match body_object(body) {
+            Ok(map) => match string_array(&map, "paths") {
+                Ok(paths) => service_result(state.with_session(|session| {
+                    asset_service::import_assets(session, paths)
+                })),
+                Err(err) => err,
+            },
+            Err(err) => err,
+        },
+        ("GET", ["assets", hash]) => service_result(
+            state.with_session(|session| asset_service::asset_info(session, hash)),
+        ),
+        ("GET", ["assets", hash, "path"]) => service_result(
+            state.with_session(|session| asset_service::asset_blob_path(session, hash))
+                .map(|path| json!({ "path": path })),
+        ),
+
+        // 检索
+        ("GET", ["search"]) => match query_map.get("keyword") {
+            Some(keyword) => {
+                let scope = query_map.get("scope").map(String::as_str);
+                service_result(state.with_session(|session| {
+                    search_service::search_query(session, keyword, scope)
+                }))
+            }
+            None => ApiResponse::bad_request("缺少查询参数：keyword"),
+        },
+        ("POST", ["search"]) => match body_object(body) {
+            Ok(map) => match (
+                required_str(&map, "keyword"),
+                optional_str(&map, "scope"),
+            ) {
+                (Ok(keyword), Ok(scope)) => service_result(state.with_session(|session| {
+                    search_service::search_query(session, &keyword, scope.as_deref())
+                })),
+                (Err(err), _) | (_, Err(err)) => err,
+            },
+            Err(err) => err,
+        },
+
+        _ => ApiResponse::error("not_found", "未知接口或方法不匹配", 404),
+    }
+}
