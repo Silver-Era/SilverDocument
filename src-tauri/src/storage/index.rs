@@ -1,4 +1,4 @@
-use crate::domain::model::{AssetMeta, Book, Document, Note};
+use crate::domain::model::{AssetMeta, Book, Directory, Document, Note};
 use crate::domain::validation::validate_hash;
 use crate::infra::error::AppError;
 use crate::storage::file_store::FileStore;
@@ -10,7 +10,7 @@ use std::fs;
 use std::path::Path;
 
 // 索引结构版本
-pub const INDEX_SCHEMA_VERSION: u32 = 2;
+pub const INDEX_SCHEMA_VERSION: u32 = 3;
 
 // 元数据键名
 const META_INDEX_SCHEMA_VERSION: &str = "index_schema_version";
@@ -22,6 +22,7 @@ const META_REBUILT_AT: &str = "rebuilt_at";
 pub struct IndexStats {
     pub library_id: String,
     pub book_count: usize,
+    pub directory_count: usize,
     pub document_count: usize,
     pub note_count: usize,
     pub asset_count: usize,
@@ -72,7 +73,8 @@ impl IndexStore {
     fn prepare_schema(&self) -> Result<(), AppError> {
         self.initialize_schema()?;
         let stored_version = self.meta_get(META_INDEX_SCHEMA_VERSION)?;
-        let documents_ready = self.table_has_column("documents", "content_text")?;
+        let documents_ready = self.table_has_column("documents", "content_text")?
+            && self.table_has_column("documents", "directory_id")?;
         let notes_ready = self.table_has_column("notes", "content_text")?;
         let expected_version = INDEX_SCHEMA_VERSION.to_string();
         let version_matches = stored_version.as_deref() == Some(expected_version.as_str());
@@ -82,6 +84,7 @@ impl IndexStore {
                 .execute_batch(
                     "DROP TABLE IF EXISTS document_assets;
                      DROP TABLE IF EXISTS documents;
+                     DROP TABLE IF EXISTS directories;
                      DROP TABLE IF EXISTS notes;
                      DROP TABLE IF EXISTS assets;
                      DROP TABLE IF EXISTS books;
@@ -98,6 +101,7 @@ impl IndexStore {
         let sql = match table {
             "documents" => "PRAGMA table_info(documents)",
             "notes" => "PRAGMA table_info(notes)",
+            "directories" => "PRAGMA table_info(directories)",
             _ => return Ok(false),
         };
         let mut stmt = self.conn.prepare(sql).map_err(db_err)?;
@@ -130,26 +134,38 @@ impl IndexStore {
                 );
                 CREATE TABLE IF NOT EXISTS books (
                     id TEXT PRIMARY KEY,
-                    parent_id TEXT,
                     name TEXT NOT NULL,
                     sort_order INTEGER NOT NULL,
                     description TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
-                CREATE INDEX IF NOT EXISTS idx_books_parent_sort
-                    ON books(parent_id, sort_order, id);
+                CREATE INDEX IF NOT EXISTS idx_books_sort
+                    ON books(sort_order, id);
+                CREATE TABLE IF NOT EXISTS directories (
+                    id TEXT PRIMARY KEY,
+                    book_id TEXT NOT NULL,
+                    parent_id TEXT,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_directories_book_parent
+                    ON directories(book_id, parent_id, sort_order, id);
                 CREATE TABLE IF NOT EXISTS documents (
                     id TEXT PRIMARY KEY,
                     book_id TEXT NOT NULL,
-                    parent_node_id TEXT,
+                    directory_id TEXT,
                     title TEXT NOT NULL,
                     content_text TEXT NOT NULL DEFAULT '',
+                    sort_order INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_documents_book
-                    ON documents(book_id, id);
+                    ON documents(book_id, directory_id, sort_order, id);
                 CREATE TABLE IF NOT EXISTS notes (
                     id TEXT PRIMARY KEY,
                     title TEXT NOT NULL,
@@ -215,10 +231,9 @@ impl IndexStore {
     pub fn upsert_book(&mut self, book: &Book) -> Result<(), AppError> {
         self.conn
             .execute(
-                "INSERT INTO books (id, parent_id, name, sort_order, description, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                "INSERT INTO books (id, name, sort_order, description, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(id) DO UPDATE SET
-                    parent_id = excluded.parent_id,
                     name = excluded.name,
                     sort_order = excluded.sort_order,
                     description = excluded.description,
@@ -226,7 +241,6 @@ impl IndexStore {
                     updated_at = excluded.updated_at",
                 params![
                     book.id,
-                    book.parent_id,
                     book.name,
                     book.sort_order,
                     book.description,
@@ -238,7 +252,7 @@ impl IndexStore {
         Ok(())
     }
 
-    // 删除书籍索引及其文档索引
+    // 删除书籍索引及其目录与文档索引
     pub fn remove_book(&mut self, book_id: &str) -> Result<(), AppError> {
         let tx = self.conn.transaction().map_err(db_err)?;
         tx.execute(
@@ -248,10 +262,64 @@ impl IndexStore {
         .map_err(db_err)?;
         tx.execute("DELETE FROM documents WHERE book_id = ?1", params![book_id])
             .map_err(db_err)?;
+        tx.execute("DELETE FROM directories WHERE book_id = ?1", params![book_id])
+            .map_err(db_err)?;
         tx.execute("DELETE FROM books WHERE id = ?1", params![book_id])
             .map_err(db_err)?;
         tx.commit().map_err(db_err)?;
         Ok(())
+    }
+
+    // 写入目录索引
+    pub fn upsert_directory(&mut self, directory: &Directory) -> Result<(), AppError> {
+        self.conn
+            .execute(
+                "INSERT INTO directories (id, book_id, parent_id, name, description, sort_order, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 ON CONFLICT(id) DO UPDATE SET
+                    book_id = excluded.book_id,
+                    parent_id = excluded.parent_id,
+                    name = excluded.name,
+                    description = excluded.description,
+                    sort_order = excluded.sort_order,
+                    created_at = excluded.created_at,
+                    updated_at = excluded.updated_at",
+                params![
+                    directory.id,
+                    directory.book_id,
+                    directory.parent_id,
+                    directory.name,
+                    directory.description,
+                    directory.sort_order,
+                    directory.created_at,
+                    directory.updated_at
+                ],
+            )
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    // 删除目录索引
+    pub fn remove_directory(&mut self, directory_id: &str) -> Result<(), AppError> {
+        self.conn
+            .execute(
+                "DELETE FROM directories WHERE id = ?1",
+                params![directory_id],
+            )
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    // 查询目录所属书籍 ID
+    pub fn directory_book_id(&self, directory_id: &str) -> Result<Option<String>, AppError> {
+        self.conn
+            .query_row(
+                "SELECT book_id FROM directories WHERE id = ?1",
+                params![directory_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(db_err)
     }
 
     // 写入文档索引及附件引用
@@ -347,9 +415,11 @@ impl IndexStore {
         let notes = store.list_notes()?;
         let assets = store.list_asset_meta()?;
 
-        // 提前收集各书籍文档，避免在事务中混入文件读取
+        // 提前收集各书籍目录与文档，避免在事务中混入文件读取
+        let mut book_directories = Vec::with_capacity(books.len());
         let mut book_documents = Vec::with_capacity(books.len());
         for book in &books {
+            book_directories.push((book, store.list_directories(&book.id)?));
             book_documents.push((book, store.list_documents(&book.id)?));
         }
 
@@ -358,6 +428,13 @@ impl IndexStore {
 
         for book in &books {
             insert_book_in_tx(&tx, book)?;
+        }
+        let mut directory_count = 0usize;
+        for (_book, directories) in &book_directories {
+            for directory in directories {
+                insert_directory_in_tx(&tx, directory)?;
+                directory_count += 1;
+            }
         }
         let mut document_count = 0usize;
         for (_book, documents) in &book_documents {
@@ -386,6 +463,7 @@ impl IndexStore {
         Ok(IndexStats {
             library_id: library.id,
             book_count: books.len(),
+            directory_count,
             document_count,
             note_count: notes.len(),
             asset_count: assets.len(),
@@ -395,6 +473,11 @@ impl IndexStore {
     // 获取索引中的书籍数量
     pub fn book_count(&self) -> Result<usize, AppError> {
         self.count_table("books")
+    }
+
+    // 获取索引中的目录数量
+    pub fn directory_count(&self) -> Result<usize, AppError> {
+        self.count_table("directories")
     }
 
     // 获取索引中的文档数量
@@ -417,6 +500,7 @@ impl IndexStore {
         // 表名来自内部常量白名单
         let sql = match table {
             "books" => "SELECT COUNT(*) FROM books",
+            "directories" => "SELECT COUNT(*) FROM directories",
             "documents" => "SELECT COUNT(*) FROM documents",
             "notes" => "SELECT COUNT(*) FROM notes",
             "assets" => "SELECT COUNT(*) FROM assets",
@@ -453,6 +537,10 @@ impl IndexStore {
             .prepare(
                 "SELECT 'book' AS kind, id, name AS title, description AS body, NULL AS book_id, updated_at
                  FROM books
+                 WHERE name LIKE ?1 ESCAPE '\\' OR description LIKE ?1 ESCAPE '\\'
+                 UNION ALL
+                 SELECT 'directory', id, name, description, book_id, updated_at
+                 FROM directories
                  WHERE name LIKE ?1 ESCAPE '\\' OR description LIKE ?1 ESCAPE '\\'
                  UNION ALL
                  SELECT 'document', id, title, content_text, book_id, updated_at
@@ -538,6 +626,7 @@ fn clear_tables(tx: &Transaction<'_>) -> Result<(), AppError> {
     tx.execute("DELETE FROM document_assets", [])
         .map_err(db_err)?;
     tx.execute("DELETE FROM documents", []).map_err(db_err)?;
+    tx.execute("DELETE FROM directories", []).map_err(db_err)?;
     tx.execute("DELETE FROM books", []).map_err(db_err)?;
     tx.execute("DELETE FROM notes", []).map_err(db_err)?;
     tx.execute("DELETE FROM assets", []).map_err(db_err)?;
@@ -558,10 +647,9 @@ fn set_meta_in_tx(tx: &Transaction<'_>, key: &str, value: &str) -> Result<(), Ap
 // 在事务中写入书籍索引
 fn insert_book_in_tx(tx: &Transaction<'_>, book: &Book) -> Result<(), AppError> {
     tx.execute(
-        "INSERT INTO books (id, parent_id, name, sort_order, description, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        "INSERT INTO books (id, name, sort_order, description, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT(id) DO UPDATE SET
-            parent_id = excluded.parent_id,
             name = excluded.name,
             sort_order = excluded.sort_order,
             description = excluded.description,
@@ -569,7 +657,6 @@ fn insert_book_in_tx(tx: &Transaction<'_>, book: &Book) -> Result<(), AppError> 
             updated_at = excluded.updated_at",
         params![
             book.id,
-            book.parent_id,
             book.name,
             book.sort_order,
             book.description,
@@ -581,24 +668,54 @@ fn insert_book_in_tx(tx: &Transaction<'_>, book: &Book) -> Result<(), AppError> 
     Ok(())
 }
 
+// 在事务中写入目录索引
+fn insert_directory_in_tx(tx: &Transaction<'_>, directory: &Directory) -> Result<(), AppError> {
+    tx.execute(
+        "INSERT INTO directories (id, book_id, parent_id, name, description, sort_order, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT(id) DO UPDATE SET
+            book_id = excluded.book_id,
+            parent_id = excluded.parent_id,
+            name = excluded.name,
+            description = excluded.description,
+            sort_order = excluded.sort_order,
+            created_at = excluded.created_at,
+            updated_at = excluded.updated_at",
+        params![
+            directory.id,
+            directory.book_id,
+            directory.parent_id,
+            directory.name,
+            directory.description,
+            directory.sort_order,
+            directory.created_at,
+            directory.updated_at
+        ],
+    )
+    .map_err(db_err)?;
+    Ok(())
+}
+
 // 在事务中写入文档索引及附件引用
 fn upsert_document_in_tx(tx: &Transaction<'_>, document: &Document) -> Result<(), AppError> {
     tx.execute(
-        "INSERT INTO documents (id, book_id, parent_node_id, title, content_text, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        "INSERT INTO documents (id, book_id, directory_id, title, content_text, sort_order, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT(id) DO UPDATE SET
             book_id = excluded.book_id,
-            parent_node_id = excluded.parent_node_id,
+            directory_id = excluded.directory_id,
             title = excluded.title,
             content_text = excluded.content_text,
+            sort_order = excluded.sort_order,
             created_at = excluded.created_at,
             updated_at = excluded.updated_at",
         params![
             document.id,
             document.book_id,
-            document.parent_node_id,
+            document.directory_id,
             document.title,
             extract_plain_text(&document.content),
+            document.sort_order,
             document.created_at,
             document.updated_at
         ],

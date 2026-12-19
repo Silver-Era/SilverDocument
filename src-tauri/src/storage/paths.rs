@@ -12,6 +12,7 @@ pub const BOOKS_DIR_NAME: &str = "books";
 pub const NOTES_DIR_NAME: &str = "notes";
 pub const ASSETS_DIR_NAME: &str = "assets";
 pub const DOCUMENTS_DIR_NAME: &str = "documents";
+pub const DIRECTORIES_DIR_NAME: &str = "directories";
 pub const BOOK_FILE_NAME: &str = "book.json";
 
 // 文档库路径计算器
@@ -73,6 +74,19 @@ impl LibraryPaths {
         Ok(self
             .book_documents_dir(book_id)?
             .join(format!("{document_id}.json")))
+    }
+
+    // 获取单本书籍的目录元数据目录
+    pub fn book_directories_dir(&self, book_id: &str) -> Result<PathBuf, AppError> {
+        Ok(self.book_dir(book_id)?.join(DIRECTORIES_DIR_NAME))
+    }
+
+    // 获取单个目录元数据文件
+    pub fn directory_file(&self, book_id: &str, directory_id: &str) -> Result<PathBuf, AppError> {
+        validate_id(directory_id)?;
+        Ok(self
+            .book_directories_dir(book_id)?
+            .join(format!("{directory_id}.json")))
     }
 
     // 获取小记根目录

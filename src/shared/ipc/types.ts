@@ -30,11 +30,10 @@ export interface RecentEntry {
   opened_at: string;
 }
 
-// 书籍元数据
+// 书籍元数据（书架内平级）
 export interface Book {
   schema_version: number;
   id: string;
-  parent_id: string | null;
   name: string;
   sort_order: number;
   description: string;
@@ -43,9 +42,17 @@ export interface Book {
   deleted_at: string | null;
 }
 
-// 书籍树节点
-export interface BookTreeNode extends Book {
-  children: BookTreeNode[];
+// 目录元数据（可无限嵌套，带可编辑介绍）
+export interface DirectoryRecord {
+  schema_version: number;
+  id: string;
+  book_id: string;
+  parent_id: string | null;
+  name: string;
+  description: string;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
 }
 
 // 文档
@@ -53,9 +60,10 @@ export interface DocumentRecord {
   schema_version: number;
   id: string;
   book_id: string;
-  parent_node_id: string | null;
+  directory_id: string | null;
   title: string;
   content: ProseMirrorDoc;
+  sort_order: number;
   created_at: string;
   updated_at: string;
 }
@@ -64,7 +72,9 @@ export interface DocumentRecord {
 export interface DocumentSummary {
   id: string;
   book_id: string;
+  directory_id: string | null;
   title: string;
+  sort_order: number;
   created_at: string;
   updated_at: string;
 }
@@ -101,7 +111,7 @@ export interface AssetMeta {
 
 // 检索命中记录
 export interface SearchRecord {
-  kind: "book" | "document" | "note" | string;
+  kind: "book" | "directory" | "document" | "note" | string;
   id: string;
   title: string;
   snippet: string;

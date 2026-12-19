@@ -18,7 +18,10 @@ pub fn search_query(
     }
     // 校验检索范围参数
     let scope_value = scope.unwrap_or("all");
-    if !matches!(scope_value, "all" | "books" | "documents" | "notes") {
+    if !matches!(
+        scope_value,
+        "all" | "books" | "directories" | "documents" | "notes"
+    ) {
         return Err(AppError::Validation(format!(
             "未知检索范围：{scope_value}"
         )));
@@ -28,6 +31,7 @@ pub fn search_query(
         .into_iter()
         .filter(|record| match scope_value {
             "books" => record.kind == "book",
+            "directories" => record.kind == "directory",
             "documents" => record.kind == "document",
             "notes" => record.kind == "note",
             _ => true,

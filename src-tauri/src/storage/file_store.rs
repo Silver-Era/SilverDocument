@@ -1,4 +1,4 @@
-use crate::domain::model::{AssetMeta, Book, Document, Library, Note};
+use crate::domain::model::{AssetMeta, Book, Directory, Document, Library, Note};
 use crate::domain::validation::{ensure_supported_version, validate_document_content};
 use crate::infra::error::AppError;
 use crate::infra::id::validate_id;
@@ -66,10 +66,6 @@ impl FileStore {
     pub fn save_book(&self, book: &Book) -> Result<(), AppError> {
         ensure_supported_version(book.schema_version, "书籍")?;
         validate_id(&book.id)?;
-        // 校验父书籍 ID 格式
-        if let Some(parent_id) = &book.parent_id {
-            validate_id(parent_id)?;
-        }
         let path = self.paths.book_file(&book.id)?;
         write_json_atomic(&path, book)
     }
@@ -116,7 +112,7 @@ impl FileStore {
         Ok(books)
     }
 
-    // 删除书籍及其全部文档文件
+    // 删除书籍及其全部目录与文档文件
     pub fn delete_book(&self, book_id: &str) -> Result<(), AppError> {
         let dir = self.paths.book_dir(book_id)?;
         match fs::remove_dir_all(&dir) {
@@ -128,14 +124,73 @@ impl FileStore {
         }
     }
 
+    // 保存目录元数据
+    pub fn save_directory(&self, directory: &Directory) -> Result<(), AppError> {
+        ensure_supported_version(directory.schema_version, "目录")?;
+        validate_id(&directory.id)?;
+        validate_id(&directory.book_id)?;
+        // 校验父目录 ID 格式
+        if let Some(parent_id) = &directory.parent_id {
+            validate_id(parent_id)?;
+        }
+        let path = self
+            .paths
+            .directory_file(&directory.book_id, &directory.id)?;
+        write_json_atomic(&path, directory)
+    }
+
+    // 读取目录元数据
+    pub fn load_directory(&self, book_id: &str, directory_id: &str) -> Result<Directory, AppError> {
+        validate_id(book_id)?;
+        validate_id(directory_id)?;
+        let path = self.paths.directory_file(book_id, directory_id)?;
+        let directory: Directory = read_json(&path)?;
+        ensure_supported_version(directory.schema_version, "目录")?;
+        Ok(directory)
+    }
+
+    // 列出书籍内全部目录
+    pub fn list_directories(&self, book_id: &str) -> Result<Vec<Directory>, AppError> {
+        validate_id(book_id)?;
+        let directories_dir = self.paths.book_directories_dir(book_id)?;
+        let mut directories = Vec::new();
+        // 目录不存在视为空列表
+        let entries = match fs::read_dir(&directories_dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(directories),
+            Err(err) => return Err(AppError::io(&directories_dir, err)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|err| AppError::io(&directories_dir, err))?;
+            let path = entry.path();
+            // 仅处理 .json 目录文件
+            if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
+            }
+            let directory: Directory = read_json(&path)?;
+            ensure_supported_version(directory.schema_version, "目录")?;
+            directories.push(directory);
+        }
+        directories.sort_by(|a, b| a.sort_order.cmp(&b.sort_order).then(a.id.cmp(&b.id)));
+        Ok(directories)
+    }
+
+    // 删除目录元数据文件
+    pub fn delete_directory(&self, book_id: &str, directory_id: &str) -> Result<(), AppError> {
+        validate_id(book_id)?;
+        validate_id(directory_id)?;
+        let path = self.paths.directory_file(book_id, directory_id)?;
+        remove_file_or_not_found(&path, &format!("目录不存在：{directory_id}"))
+    }
+
     // 保存文档
     pub fn save_document(&self, document: &Document) -> Result<(), AppError> {
         ensure_supported_version(document.schema_version, "文档")?;
         validate_id(&document.id)?;
         validate_id(&document.book_id)?;
-        // 校验书籍内部节点 ID 格式
-        if let Some(node_id) = &document.parent_node_id {
-            validate_id(node_id)?;
+        // 校验所属目录 ID 格式
+        if let Some(directory_id) = &document.directory_id {
+            validate_id(directory_id)?;
         }
         validate_document_content(&document.content)?;
         let path = self.paths.document_file(&document.book_id, &document.id)?;
@@ -175,7 +230,7 @@ impl FileStore {
             ensure_supported_version(document.schema_version, "文档")?;
             documents.push(document);
         }
-        documents.sort_by(|a, b| a.id.cmp(&b.id));
+        documents.sort_by(|a, b| a.sort_order.cmp(&b.sort_order).then(a.id.cmp(&b.id)));
         Ok(documents)
     }
 

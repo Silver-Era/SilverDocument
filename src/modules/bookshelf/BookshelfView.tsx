@@ -1,5 +1,12 @@
-import { useEffect, useState } from "react";
-import { book_create, book_delete, book_move, book_tree, book_update } from "../../shared/ipc/book";
+import { useEffect, useMemo, useState, type DragEvent } from "react";
+import { book_create, book_delete, book_list, book_move, book_update } from "../../shared/ipc/book";
+import {
+  directory_create,
+  directory_delete,
+  directory_list,
+  directory_move,
+  directory_update,
+} from "../../shared/ipc/directory";
 import {
   document_create,
   document_delete,
@@ -9,219 +16,292 @@ import {
   document_save,
 } from "../../shared/ipc/document";
 import { parse_app_error } from "../../shared/ipc/error";
-import type { BookTreeNode, DocumentRecord, DocumentSummary } from "../../shared/ipc/types";
-import DocumentEditor from "../editor/DocumentEditor";
+import type { Book, DirectoryRecord, DocumentRecord, DocumentSummary } from "../../shared/ipc/types";
 import { format_time } from "../../shared/utils/format";
+import DocumentEditor from "../editor/DocumentEditor";
+import {
+  build_book_tree,
+  find_parent_of,
+  get_container_children,
+  type BookTreeItem,
+} from "./tree";
 import "./BookshelfView.css";
 
-// 收集指定子树全部节点 ID
-function collect_subtree_ids(node: BookTreeNode, out: Set<string>) {
-  out.add(node.id);
-  for (const child of node.children)
-    collect_subtree_ids(child, out);
+type NodeSelection = { kind: "directory" | "document"; id: string };
+type DropPosition = "before" | "after" | "inside";
+type NodeDrop = { kind: "directory" | "document"; id: string; position: DropPosition };
+
+interface BookshelfViewProps {
+  focus?: { book_id: string; directory_id?: string; document_id?: string } | null;
+  on_focus_consumed?: () => void;
 }
 
-// 展平可选的父书籍选项（排除当前子树）
-function collect_parent_options(
-  nodes: BookTreeNode[],
-  excluded: Set<string>,
-  depth = 0,
-  acc: { id: string; name: string; depth: number }[] = [],
-): { id: string; name: string; depth: number }[] {
-  for (const node of nodes) {
-    if (excluded.has(node.id))
-      continue;
-    acc.push({ id: node.id, name: node.name, depth });
-    collect_parent_options(node.children, excluded, depth + 1, acc);
-  }
-  return acc;
-}
-
-// 展平全部书籍选项（用于移动文档）
-function collect_all_books(
-  nodes: BookTreeNode[],
-  depth = 0,
-  acc: { id: string; name: string; depth: number }[] = [],
-): { id: string; name: string; depth: number }[] {
-  for (const node of nodes) {
-    acc.push({ id: node.id, name: node.name, depth });
-    collect_all_books(node.children, depth + 1, acc);
-  }
-  return acc;
-}
-
-// 在书籍树中查找指定节点
-function find_node(nodes: BookTreeNode[], id: string): BookTreeNode | null {
-  for (const node of nodes) {
-    if (node.id === id)
-      return node;
-    const child = find_node(node.children, id);
-    if (child)
-      return child;
-  }
-  return null;
-}
-
-interface BookTreeItemProps {
-  node: BookTreeNode;
+interface NodeItemProps {
+  item: BookTreeItem;
   depth: number;
-  selected_id: string | null;
-  on_select: (id: string) => void;
-  on_delete: (id: string) => void;
+  selected_node: NodeSelection | null;
+  node_drop: NodeDrop | null;
+  on_select: (node: NodeSelection) => void;
+  on_drag_start: (event: DragEvent<HTMLDivElement>, node: NodeSelection) => void;
+  on_drag_over: (
+    event: DragEvent<HTMLDivElement>,
+    kind: "directory" | "document",
+    id: string,
+  ) => void;
+  on_drop: (event: DragEvent<HTMLDivElement>, kind: "directory" | "document", id: string) => void;
+  on_drag_end: () => void;
 }
 
-// 递归书籍树节点
-function BookTreeItem({ node, depth, selected_id, on_select, on_delete }: BookTreeItemProps) {
-  return (
-    <div className="book-node">
-      <div
-        className={node.id === selected_id ? "book-row book-row-active" : "book-row"}
-        style={{ paddingLeft: 12 + depth * 16 }}
-        onClick={() => on_select(node.id)}
-      >
-        <span className="book-name">{node.name}</span>
-        {node.children.length > 0 && <span className="book-meta">{node.children.length} 子集</span>}
-        <button
-          type="button"
-          className="icon-button"
-          onClick={(event) => {
-            event.stopPropagation();
-            on_delete(node.id);
-          }}
+// 递归渲染目录/文档树节点
+function NodeItem({
+  item,
+  depth,
+  selected_node,
+  node_drop,
+  on_select,
+  on_drag_start,
+  on_drag_over,
+  on_drop,
+  on_drag_end,
+}: NodeItemProps) {
+  // 目录展开状态
+  const [expanded, set_expanded] = useState(true);
+  const is_selected =
+    selected_node !== null &&
+    selected_node.kind === item.kind &&
+    selected_node.id === item.id;
+  const is_drop_target = node_drop !== null && node_drop.kind === item.kind && node_drop.id === item.id;
+  const drop_class = is_drop_target && node_drop ? ` drop-${node_drop.position}` : "";
+
+  if (item.kind === "directory") {
+    return (
+      <div className="tree-node">
+        <div
+          className={`tree-row tree-row-directory${is_selected ? " tree-row-active" : ""}${drop_class}`}
+          style={{ paddingLeft: 8 + depth * 16 }}
+          draggable
+          onDragStart={(event) => on_drag_start(event, { kind: "directory", id: item.id })}
+          onDragOver={(event) => on_drag_over(event, "directory", item.id)}
+          onDrop={(event) => on_drop(event, "directory", item.id)}
+          onDragEnd={on_drag_end}
+          onClick={() => on_select({ kind: "directory", id: item.id })}
         >
-          删除
-        </button>
+          <span className="drag-handle" title="拖拽排序或移动到其他目录">⋮⋮</span>
+          <button
+            type="button"
+            className="tree-toggle"
+            title={expanded ? "折叠目录" : "展开目录"}
+            onClick={(event) => {
+              event.stopPropagation();
+              set_expanded((value) => !value);
+            }}
+          >
+            {expanded ? "▾" : "▸"}
+          </button>
+          <span className="node-badge node-badge-directory">目</span>
+          <span className="tree-label">{item.directory.name}</span>
+          {item.directory.description && (
+            <span className="tree-description" title={item.directory.description}>
+              {item.directory.description}
+            </span>
+          )}
+        </div>
+        {expanded && item.children.length > 0 && (
+          <div className="tree-children">
+            {item.children.map((child) => (
+              <NodeItem
+                key={`${child.kind}-${child.id}`}
+                item={child}
+                depth={depth + 1}
+                selected_node={selected_node}
+                node_drop={node_drop}
+                on_select={on_select}
+                on_drag_start={on_drag_start}
+                on_drag_over={on_drag_over}
+                on_drop={on_drop}
+                on_drag_end={on_drag_end}
+              />
+            ))}
+          </div>
+        )}
       </div>
-      {node.children.map((child) => (
-        <BookTreeItem
-          key={child.id}
-          node={child}
-          depth={depth + 1}
-          selected_id={selected_id}
-          on_select={on_select}
-          on_delete={on_delete}
-        />
-      ))}
+    );
+  }
+
+  return (
+    <div className="tree-node">
+      <div
+        className={`tree-row tree-row-document${is_selected ? " tree-row-active" : ""}${drop_class}`}
+        style={{ paddingLeft: 8 + depth * 16 }}
+        draggable
+        onDragStart={(event) => on_drag_start(event, { kind: "document", id: item.id })}
+        onDragOver={(event) => on_drag_over(event, "document", item.id)}
+        onDrop={(event) => on_drop(event, "document", item.id)}
+        onDragEnd={on_drag_end}
+        onClick={() => on_select({ kind: "document", id: item.id })}
+      >
+        <span className="drag-handle" title="拖拽排序或移动到目录">⋮⋮</span>
+        <span className="node-badge node-badge-document">文</span>
+        <span className="tree-label">{item.document.title}</span>
+        <span className="tree-meta">{format_time(item.document.updated_at)}</span>
+      </div>
     </div>
   );
 }
 
-interface BookshelfViewProps {
-  focus?: { book_id: string; document_id?: string } | null;
-  on_focus_consumed?: () => void;
+// 计算树节点相对鼠标位置对应的放置方式
+function compute_node_position(
+  event: DragEvent<HTMLDivElement>,
+  target_kind: "directory" | "document",
+): DropPosition {
+  const rect = event.currentTarget.getBoundingClientRect();
+  const ratio = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5;
+  if (target_kind === "directory") {
+    if (ratio < 0.28)
+      return "before";
+    if (ratio > 0.72)
+      return "after";
+    return "inside";
+  }
+  return ratio < 0.5 ? "before" : "after";
 }
 
-// 书架视图：书籍树、子书籍、文档列表
+// 书架视图：平级书籍拖拽排序 + 书籍内目录/文档树拖拽排序
 export default function BookshelfView({ focus, on_focus_consumed }: BookshelfViewProps) {
-  // 书籍树
-  const [tree, set_tree] = useState<BookTreeNode[]>([]);
-  // 书籍树是否已加载完成
-  const [tree_loaded, set_tree_loaded] = useState(false);
-  // 切书后待选中的文档 ID
-  const [pending_doc_id, set_pending_doc_id] = useState<string | null>(null);
+  // 书籍列表（平级）
+  const [books, set_books] = useState<Book[]>([]);
   // 当前选中书籍 ID
   const [selected_book_id, set_selected_book_id] = useState<string | null>(null);
-  // 当前书籍下的文档摘要列表
+  // 切换书籍时待选中的节点
+  const [pending_node, set_pending_node] = useState<NodeSelection | null>(null);
+  // 当前书籍的目录与文档
+  const [directories, set_directories] = useState<DirectoryRecord[]>([]);
   const [documents, set_documents] = useState<DocumentSummary[]>([]);
-  // 当前选中文档 ID
-  const [selected_doc_id, set_selected_doc_id] = useState<string | null>(null);
+  // 当前选中节点（目录或文档）
+  const [selected_node, set_selected_node] = useState<NodeSelection | null>(null);
   // 当前加载的完整文档
   const [loaded_document, set_loaded_document] = useState<DocumentRecord | null>(null);
-  // 文档加载中标记
   const [doc_loading, set_doc_loading] = useState(false);
-  // 文档加载错误
   const [doc_error, set_doc_error] = useState<string | null>(null);
-  // 新建根书籍名称
-  const [new_root_name, set_new_root_name] = useState("");
-  // 新建子书籍名称
-  const [new_child_name, set_new_child_name] = useState("");
-  // 当前书籍名称与简介编辑草稿
-  const [edit_name, set_edit_name] = useState("");
-  const [edit_description, set_edit_description] = useState("");
-  // 移动目标父书籍（空串表示书架顶层）
-  const [move_target, set_move_target] = useState("");
-  // 文档移动目标书籍
-  const [doc_move_target, set_doc_move_target] = useState("");
-  // 新建文档标题
+  // 新建输入
+  const [new_book_name, set_new_book_name] = useState("");
+  const [new_dir_name, set_new_dir_name] = useState("");
   const [new_doc_title, set_new_doc_title] = useState("");
-  // 操作进行中标记
+  // 书籍信息编辑
+  const [edit_book_name, set_edit_book_name] = useState("");
+  const [edit_book_description, set_edit_book_description] = useState("");
+  // 目录信息编辑
+  const [dir_name, set_dir_name] = useState("");
+  const [dir_description, set_dir_description] = useState("");
+  // 通用状态
   const [busy, set_busy] = useState(false);
-  // 错误提示
   const [error, set_error] = useState<string | null>(null);
+  // 书籍拖拽排序状态
+  const [dragging_book_id, set_dragging_book_id] = useState<string | null>(null);
+  const [book_drop, set_book_drop] = useState<{ id: string; position: "before" | "after" } | null>(null);
+  // 目录/文档树拖拽状态
+  const [dragging_node, set_dragging_node] = useState<NodeSelection | null>(null);
+  const [node_drop, set_node_drop] = useState<NodeDrop | null>(null);
 
-  // 加载书籍树
-  async function load_tree() {
+  // 构建目录与文档混合树
+  const tree = useMemo(() => build_book_tree(directories, documents), [directories, documents]);
+  // 当前选中书籍
+  const selected_book = books.find((book) => book.id === selected_book_id) ?? null;
+  // 当前选中目录
+  const selected_directory =
+    selected_node?.kind === "directory"
+      ? directories.find((item) => item.id === selected_node.id) ?? null
+      : null;
+  // 待新建节点所在目录（根级为 null）
+  const context_parent_id = selected_node?.kind === "directory" ? selected_node.id : null;
+  const context_parent_name =
+    selected_directory && context_parent_id === selected_directory.id ? selected_directory.name : "书籍根级";
+
+  // 加载书籍列表
+  async function load_books() {
     try {
-      const roots = await book_tree();
-      set_tree(roots);
+      const list = await book_list();
+      set_books(list);
+      return list;
     } catch (err) {
       set_error(parse_app_error(err).message);
-    } finally {
-      set_tree_loaded(true);
+      return [];
     }
   }
 
-  // 加载指定书籍的文档列表
-  async function load_documents(book_id: string) {
+  // 加载当前书籍的目录与文档
+  async function refresh_book_content(book_id: string) {
     try {
-      const list = await document_list(book_id);
-      set_documents(list);
+      const [dirs, docs] = await Promise.all([directory_list(book_id), document_list(book_id)]);
+      set_directories(dirs);
+      set_documents(docs);
     } catch (err) {
       set_error(parse_app_error(err).message);
     }
   }
 
   useEffect(() => {
-    void load_tree();
+    void load_books();
   }, []);
 
+  // 切换书籍时加载内容并应用待选节点
   useEffect(() => {
-    // 树加载完成后若选中书籍已不存在则清理选择
-    if (tree_loaded && selected_book_id && !find_node(tree, selected_book_id)) {
-      set_selected_book_id(null);
-      set_documents([]);
-      set_selected_doc_id(null);
-    }
-  }, [tree, tree_loaded, selected_book_id]);
-
-  useEffect(() => {
-    // 切书时应用待选中文档并加载新书文档列表
-    set_selected_doc_id(pending_doc_id);
-    set_pending_doc_id(null);
+    const pending = pending_node;
+    set_pending_node(null);
+    set_selected_node(pending);
+    set_loaded_document(null);
+    set_doc_error(null);
     if (!selected_book_id) {
+      set_directories([]);
       set_documents([]);
       return;
     }
-    void load_documents(selected_book_id);
+    let cancelled = false;
+    Promise.all([directory_list(selected_book_id), document_list(selected_book_id)])
+      .then(([dirs, docs]) => {
+        if (cancelled)
+          return;
+        set_directories(dirs);
+        set_documents(docs);
+      })
+      .catch((err) => {
+        if (!cancelled)
+          set_error(parse_app_error(err).message);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [selected_book_id]);
 
-  // 响应搜索或外部跳转定位
+  // 选中书籍变化时同步编辑草稿
   useEffect(() => {
-    if (!focus)
-      return;
-    if (selected_book_id === focus.book_id) {
-      set_selected_doc_id(focus.document_id ?? null);
-      void load_documents(focus.book_id);
-    } else {
-      set_pending_doc_id(focus.document_id ?? null);
-      set_selected_book_id(focus.book_id);
+    if (selected_book) {
+      set_edit_book_name(selected_book.name);
+      set_edit_book_description(selected_book.description);
     }
-    on_focus_consumed?.();
-  }, [focus]);
+  }, [selected_book?.id, selected_book?.name, selected_book?.description]);
+
+  // 选中目录变化时同步编辑草稿
+  useEffect(() => {
+    if (selected_directory) {
+      set_dir_name(selected_directory.name);
+      set_dir_description(selected_directory.description);
+    }
+  }, [selected_directory?.id, selected_directory?.name, selected_directory?.description]);
 
   // 选中文档变化时加载完整正文
+  const selected_document_id = selected_node?.kind === "document" ? selected_node.id : null;
   useEffect(() => {
     set_doc_error(null);
-    if (!selected_doc_id) {
+    if (!selected_document_id) {
       set_loaded_document(null);
       set_doc_loading(false);
       return;
     }
-    // 避免切换文档时旧请求回写
     let cancelled = false;
     set_doc_loading(true);
     set_loaded_document(null);
-    document_load(selected_doc_id)
+    document_load(selected_document_id)
       .then((document) => {
         if (!cancelled)
           set_loaded_document(document);
@@ -237,48 +317,51 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
     return () => {
       cancelled = true;
     };
-  }, [selected_doc_id]);
+  }, [selected_document_id]);
 
-  // 当前选中书籍节点
-  const selected_book = selected_book_id ? find_node(tree, selected_book_id) : null;
-
-  // 选中书籍变化或树刷新后同步编辑草稿
+  // 响应搜索或外部跳转定位
   useEffect(() => {
-    if (selected_book) {
-      set_edit_name(selected_book.name);
-      set_edit_description(selected_book.description);
-      set_move_target(selected_book.parent_id ?? "");
+    if (!focus)
+      return;
+    const target_node: NodeSelection | null = focus.directory_id
+      ? { kind: "directory", id: focus.directory_id }
+      : focus.document_id
+        ? { kind: "document", id: focus.document_id }
+        : null;
+    if (selected_book_id === focus.book_id) {
+      set_selected_node(target_node);
+      void refresh_book_content(focus.book_id);
+    } else {
+      set_pending_node(target_node);
+      set_selected_book_id(focus.book_id);
     }
-  }, [
-    selected_book?.id,
-    selected_book?.name,
-    selected_book?.description,
-    selected_book?.parent_id,
-  ]);
+    on_focus_consumed?.();
+  }, [focus]);
 
-  // 可作为新父级的书籍选项（排除自身及后代）
-  const parent_options = selected_book
-    ? (() => {
-        const excluded = new Set<string>();
-        collect_subtree_ids(selected_book, excluded);
-        return collect_parent_options(tree, excluded);
-      })()
-    : [];
+  // 选择书籍
+  function handle_select_book(id: string) {
+    set_error(null);
+    if (id === selected_book_id) {
+      set_selected_node(null);
+      return;
+    }
+    set_pending_node(null);
+    set_selected_book_id(id);
+  }
 
-  // 全部书籍选项（用于移动文档）
-  const all_book_options = collect_all_books(tree);
-
-  // 移动当前选中文档到其他书籍
-  async function handle_move_document() {
-    if (!selected_doc_id || !selected_book_id || !doc_move_target)
+  // 新建书籍
+  async function handle_create_book() {
+    const name = new_book_name.trim();
+    if (!name)
       return;
     set_busy(true);
     set_error(null);
     try {
-      await document_move(selected_doc_id, doc_move_target, null);
-      set_selected_doc_id(null);
-      set_doc_move_target("");
-      await load_documents(selected_book_id);
+      const created = await book_create(name);
+      set_new_book_name("");
+      await load_books();
+      set_pending_node(null);
+      set_selected_book_id(created.id);
     } catch (err) {
       set_error(parse_app_error(err).message);
     } finally {
@@ -290,68 +373,14 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
   async function handle_save_book_info() {
     if (!selected_book)
       return;
-    const name = edit_name.trim();
+    const name = edit_book_name.trim();
     if (!name)
       return;
     set_busy(true);
     set_error(null);
     try {
-      await book_update(selected_book.id, name, edit_description);
-      await load_tree();
-    } catch (err) {
-      set_error(parse_app_error(err).message);
-    } finally {
-      set_busy(false);
-    }
-  }
-
-  // 移动书籍到指定父级（自动追加到末尾）
-  async function handle_move_book() {
-    if (!selected_book)
-      return;
-    set_busy(true);
-    set_error(null);
-    try {
-      await book_move(selected_book.id, move_target === "" ? null : move_target, null);
-      await load_tree();
-    } catch (err) {
-      set_error(parse_app_error(err).message);
-    } finally {
-      set_busy(false);
-    }
-  }
-
-  // 新建根书籍
-  async function handle_create_root() {
-    const name = new_root_name.trim();
-    if (!name)
-      return;
-    set_busy(true);
-    set_error(null);
-    try {
-      const book = await book_create(null, name);
-      set_new_root_name("");
-      await load_tree();
-      set_selected_book_id(book.id);
-    } catch (err) {
-      set_error(parse_app_error(err).message);
-    } finally {
-      set_busy(false);
-    }
-  }
-
-  // 在当前书籍下新建子书籍
-  async function handle_create_child() {
-    const name = new_child_name.trim();
-    if (!selected_book_id || !name)
-      return;
-    set_busy(true);
-    set_error(null);
-    try {
-      const book = await book_create(selected_book_id, name);
-      set_new_child_name("");
-      await load_tree();
-      set_selected_book_id(book.id);
+      await book_update(selected_book.id, name, edit_book_description);
+      await load_books();
     } catch (err) {
       set_error(parse_app_error(err).message);
     } finally {
@@ -361,7 +390,7 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
 
   // 删除书籍
   async function handle_delete_book(id: string) {
-    if (!window.confirm("确定删除这本书籍及其全部子书籍、文档？此操作不可撤销。"))
+    if (!window.confirm("确定删除这本书籍及其全部目录与文档？此操作不可撤销。"))
       return;
     set_busy(true);
     set_error(null);
@@ -369,10 +398,11 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
       await book_delete(id);
       if (selected_book_id === id) {
         set_selected_book_id(null);
+        set_directories([]);
         set_documents([]);
-        set_selected_doc_id(null);
+        set_selected_node(null);
       }
-      await load_tree();
+      await load_books();
     } catch (err) {
       set_error(parse_app_error(err).message);
     } finally {
@@ -380,7 +410,28 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
     }
   }
 
-  // 新建文档
+  // 创建目录（位于当前选中目录下，否则位于书籍根级）
+  async function handle_create_directory() {
+    if (!selected_book_id)
+      return;
+    const name = new_dir_name.trim();
+    if (!name)
+      return;
+    set_busy(true);
+    set_error(null);
+    try {
+      const created = await directory_create(selected_book_id, context_parent_id, name);
+      set_new_dir_name("");
+      await refresh_book_content(selected_book_id);
+      set_selected_node({ kind: "directory", id: created.id });
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  // 创建文档（位于当前选中目录下，否则位于书籍根级）
   async function handle_create_document() {
     if (!selected_book_id)
       return;
@@ -389,12 +440,50 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
     try {
       const created = await document_create(
         selected_book_id,
-        null,
+        context_parent_id,
         new_doc_title.trim() || "未命名文档",
       );
       set_new_doc_title("");
-      await load_documents(selected_book_id);
-      set_selected_doc_id(created.id);
+      await refresh_book_content(selected_book_id);
+      set_selected_node({ kind: "document", id: created.id });
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  // 保存目录名称与介绍
+  async function handle_save_directory() {
+    if (!selected_directory || !selected_book_id)
+      return;
+    const name = dir_name.trim();
+    if (!name)
+      return;
+    set_busy(true);
+    set_error(null);
+    try {
+      await directory_update(selected_directory.id, name, dir_description);
+      await refresh_book_content(selected_book_id);
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  // 删除目录（递归）
+  async function handle_delete_directory(id: string) {
+    if (!window.confirm("确定删除该目录及其全部子目录和文档？此操作不可撤销。"))
+      return;
+    if (!selected_book_id)
+      return;
+    set_busy(true);
+    set_error(null);
+    try {
+      await directory_delete(id);
+      set_selected_node(null);
+      await refresh_book_content(selected_book_id);
     } catch (err) {
       set_error(parse_app_error(err).message);
     } finally {
@@ -412,9 +501,132 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
     set_error(null);
     try {
       await document_delete(id);
-      if (selected_doc_id === id)
-        set_selected_doc_id(null);
-      await load_documents(selected_book_id);
+      set_selected_node(null);
+      await refresh_book_content(selected_book_id);
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  // 书籍拖拽开始
+  function handle_book_drag_start(event: DragEvent<HTMLDivElement>, id: string) {
+    set_dragging_book_id(id);
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", id);
+  }
+
+  // 书籍拖拽经过
+  function handle_book_drag_over(event: DragEvent<HTMLDivElement>, target_id: string) {
+    if (!dragging_book_id || dragging_book_id === target_id)
+      return;
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const position = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+    set_book_drop({ id: target_id, position });
+  }
+
+  // 书籍拖拽放下
+  async function handle_book_drop(event: DragEvent<HTMLDivElement>, target_id: string) {
+    event.preventDefault();
+    const dragged_id = dragging_book_id;
+    set_dragging_book_id(null);
+    set_book_drop(null);
+    if (!dragged_id || dragged_id === target_id)
+      return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const position = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+    const remaining = books.filter((book) => book.id !== dragged_id);
+    const target_index = remaining.findIndex((book) => book.id === target_id);
+    if (target_index === -1)
+      return;
+    const insert_index = target_index + (position === "after" ? 1 : 0);
+    set_busy(true);
+    set_error(null);
+    try {
+      await book_move(dragged_id, insert_index);
+      await load_books();
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  // 树节点拖拽开始
+  function handle_node_drag_start(event: DragEvent<HTMLDivElement>, node: NodeSelection) {
+    event.stopPropagation();
+    set_dragging_node(node);
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", `${node.kind}:${node.id}`);
+  }
+
+  // 树节点拖拽经过
+  function handle_node_drag_over(
+    event: DragEvent<HTMLDivElement>,
+    kind: "directory" | "document",
+    id: string,
+  ) {
+    if (!dragging_node)
+      return;
+    if (dragging_node.kind === kind && dragging_node.id === id)
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    const position = compute_node_position(event, kind);
+    set_node_drop({ kind, id, position });
+  }
+
+  // 树节点拖拽放下
+  async function handle_node_drop(
+    event: DragEvent<HTMLDivElement>,
+    target_kind: "directory" | "document",
+    target_id: string,
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    const dragged = dragging_node;
+    set_dragging_node(null);
+    set_node_drop(null);
+    if (!dragged || !selected_book_id)
+      return;
+    if (dragged.kind === target_kind && dragged.id === target_id)
+      return;
+    const position = compute_node_position(event, target_kind);
+    let target_parent_id: string | null;
+    let insertion_index: number;
+    if (position === "inside") {
+      if (target_kind !== "directory")
+        return;
+      target_parent_id = target_id;
+      const children = get_container_children(tree, target_parent_id).filter(
+        (child) => !(child.kind === dragged.kind && child.id === dragged.id),
+      );
+      insertion_index = children.length;
+    } else {
+      const parent = find_parent_of(tree, target_kind, target_id);
+      if (parent === undefined)
+        return;
+      target_parent_id = parent;
+      const children = get_container_children(tree, target_parent_id).filter(
+        (child) => !(child.kind === dragged.kind && child.id === dragged.id),
+      );
+      const target_index = children.findIndex(
+        (child) => child.kind === target_kind && child.id === target_id,
+      );
+      if (target_index === -1)
+        return;
+      insertion_index = target_index + (position === "after" ? 1 : 0);
+    }
+    set_busy(true);
+    set_error(null);
+    try {
+      if (dragged.kind === "directory")
+        await directory_move(dragged.id, target_parent_id, insertion_index);
+      else
+        await document_move(dragged.id, selected_book_id, target_parent_id, insertion_index);
+      await refresh_book_content(selected_book_id);
     } catch (err) {
       set_error(parse_app_error(err).message);
     } finally {
@@ -428,17 +640,17 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
       <div className="bookshelf-layout">
         <aside className="book-tree-panel">
           <div className="panel-heading">
-            <h2>书籍</h2>
-            <span className="muted-text">{tree.length} 本根书籍</span>
+            <h2>书架</h2>
+            <span className="muted-text">{books.length} 本书籍</span>
           </div>
           <div className="create-row">
             <input
               type="text"
-              value={new_root_name}
-              onChange={(event) => set_new_root_name(event.target.value)}
+              value={new_book_name}
+              onChange={(event) => set_new_book_name(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Enter")
-                  void handle_create_root();
+                  void handle_create_book();
               }}
               placeholder="新建书籍名称"
               disabled={busy}
@@ -446,31 +658,48 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
             <button
               type="button"
               className="button-secondary"
-              onClick={handle_create_root}
-              disabled={busy || !new_root_name.trim()}
+              onClick={handle_create_book}
+              disabled={busy || !new_book_name.trim()}
             >
               新建
             </button>
           </div>
           <div className="book-tree">
-            {tree.length === 0 ? (
-              <p className="muted-text">书架还没有书籍，先创建一本根书籍吧。</p>
+            {books.length === 0 ? (
+              <p className="muted-text">书架还没有书籍，先创建一本书籍吧。</p>
             ) : (
-              tree.map((node) => (
-                <BookTreeItem
-                  key={node.id}
-                  node={node}
-                  depth={0}
-                  selected_id={selected_book_id}
-                  on_select={(id) => {
-                    set_selected_book_id(id);
-                    set_new_child_name("");
-                    set_new_doc_title("");
-                    set_error(null);
-                  }}
-                  on_delete={(id) => void handle_delete_book(id)}
-                />
-              ))
+              books.map((book) => {
+                const is_drop_target = book_drop?.id === book.id;
+                const drop_class = is_drop_target && book_drop ? ` drop-${book_drop.position}` : "";
+                return (
+                  <div
+                    key={book.id}
+                    className={`book-row${book.id === selected_book_id ? " book-row-active" : ""}${drop_class}`}
+                    draggable
+                    onDragStart={(event) => handle_book_drag_start(event, book.id)}
+                    onDragOver={(event) => handle_book_drag_over(event, book.id)}
+                    onDrop={(event) => void handle_book_drop(event, book.id)}
+                    onDragEnd={() => {
+                      set_dragging_book_id(null);
+                      set_book_drop(null);
+                    }}
+                    onClick={() => handle_select_book(book.id)}
+                  >
+                    <span className="drag-handle" title="拖拽调整书籍顺序">⋮⋮</span>
+                    <span className="book-name">{book.name}</span>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void handle_delete_book(book.id);
+                      }}
+                    >
+                      删除
+                    </button>
+                  </div>
+                );
+              })
             )}
           </div>
         </aside>
@@ -481,7 +710,7 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
               <header className="book-header">
                 <div>
                   <h2>{selected_book.name}</h2>
-                  <p>{selected_book.description || `共 ${documents.length} 篇文档`}</p>
+                  <p>{selected_book.description || "书籍内可包含目录与文档，支持拖拽排序"}</p>
                 </div>
               </header>
 
@@ -489,16 +718,16 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
                 <div className="create-row">
                   <input
                     type="text"
-                    value={edit_name}
-                    onChange={(event) => set_edit_name(event.target.value)}
+                    value={edit_book_name}
+                    onChange={(event) => set_edit_book_name(event.target.value)}
                     placeholder="书籍名称"
                     disabled={busy}
                   />
                   <input
                     type="text"
                     className="desc-input"
-                    value={edit_description}
-                    onChange={(event) => set_edit_description(event.target.value)}
+                    value={edit_book_description}
+                    onChange={(event) => set_edit_book_description(event.target.value)}
                     placeholder="书籍简介（可选）"
                     disabled={busy}
                   />
@@ -508,148 +737,145 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
                     onClick={handle_save_book_info}
                     disabled={
                       busy ||
-                      !edit_name.trim() ||
-                      (edit_name.trim() === selected_book.name &&
-                        edit_description.trim() === selected_book.description)
+                      !edit_book_name.trim() ||
+                      (edit_book_name.trim() === selected_book.name &&
+                        edit_book_description.trim() === selected_book.description)
                     }
                   >
                     保存信息
                   </button>
                 </div>
-                <div className="book-move-row">
-                  <span className="muted-text">移动到</span>
-                  <select
-                    value={move_target}
-                    onChange={(event) => set_move_target(event.target.value)}
-                    disabled={busy}
-                  >
-                    <option value="">书架顶层</option>
-                    {parent_options.map((option) => (
-                      <option key={option.id} value={option.id}>
-                        {"　".repeat(option.depth) + option.name}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    className="button-secondary"
-                    onClick={handle_move_book}
-                    disabled={busy || (selected_book.parent_id ?? "") === move_target}
-                  >
-                    移动书籍
-                  </button>
-                </div>
               </div>
 
-              <div className="book-actions">
-                <div className="create-row">
-                  <input
-                    type="text"
-                    value={new_child_name}
-                    onChange={(event) => set_new_child_name(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter")
-                        void handle_create_child();
-                    }}
-                    placeholder="新建子书籍名称"
-                    disabled={busy}
-                  />
-                  <button
-                    type="button"
-                    className="button-secondary"
-                    onClick={handle_create_child}
-                    disabled={busy || !new_child_name.trim()}
-                  >
-                    添加子书籍
-                  </button>
-                </div>
-                <div className="create-row">
-                  <input
-                    type="text"
-                    value={new_doc_title}
-                    onChange={(event) => set_new_doc_title(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter")
-                        void handle_create_document();
-                    }}
-                    placeholder="新建文档标题"
-                    disabled={busy}
-                  />
-                  <button
-                    type="button"
-                    className="button-secondary"
-                    onClick={handle_create_document}
-                    disabled={busy}
-                  >
-                    新建文档
-                  </button>
-                </div>
-              </div>
-
-              <div className="book-split">
-                <aside className="doc-list-panel">
-                  <h3>文档列表</h3>
-                  {documents.length === 0 ? (
-                    <p className="muted-text">这本书还没有文档。</p>
-                  ) : (
-                    <ul className="doc-list">
-                      {documents.map((document) => (
-                        <li key={document.id}>
-                          <div
-                            className={
-                              document.id === selected_doc_id
-                                ? "doc-row doc-row-active"
-                                : "doc-row"
-                            }
-                            onClick={() => set_selected_doc_id(document.id)}
-                          >
-                            <div className="doc-row-main">
-                              <span className="doc-title">{document.title}</span>
-                              <span className="doc-time">{format_time(document.updated_at)}</span>
-                            </div>
-                            <button
-                              type="button"
-                              className="icon-button"
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                void handle_delete_document(document.id);
-                              }}
-                            >
-                              删除
-                            </button>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {selected_doc_id && (
-                    <div className="doc-move-row">
-                      <select
-                        value={doc_move_target}
-                        onChange={(event) => set_doc_move_target(event.target.value)}
-                        disabled={busy}
-                      >
-                        <option value="">移动到书籍…</option>
-                        {all_book_options.map((option) => (
-                          <option key={option.id} value={option.id}>
-                            {"　".repeat(option.depth) + option.name}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        className="button-secondary"
-                        onClick={handle_move_document}
-                        disabled={busy || !doc_move_target}
-                      >
-                        移动
-                      </button>
-                    </div>
-                  )}
+              <div className="content-split">
+                <aside className="content-tree-panel">
+                  <div className="panel-heading">
+                    <h3>目录与文档</h3>
+                    <span className="muted-text">拖拽排序 / 移动</span>
+                  </div>
+                  <p className="tree-context">
+                    新建位置：<strong>{context_parent_name}</strong>
+                  </p>
+                  <div className="create-row">
+                    <input
+                      type="text"
+                      value={new_dir_name}
+                      onChange={(event) => set_new_dir_name(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter")
+                          void handle_create_directory();
+                      }}
+                      placeholder="新建目录名称"
+                      disabled={busy}
+                    />
+                    <button
+                      type="button"
+                      className="button-secondary"
+                      onClick={handle_create_directory}
+                      disabled={busy || !new_dir_name.trim()}
+                    >
+                      新建目录
+                    </button>
+                  </div>
+                  <div className="create-row">
+                    <input
+                      type="text"
+                      value={new_doc_title}
+                      onChange={(event) => set_new_doc_title(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter")
+                          void handle_create_document();
+                      }}
+                      placeholder="新建文档标题"
+                      disabled={busy}
+                    />
+                    <button
+                      type="button"
+                      className="button-secondary"
+                      onClick={handle_create_document}
+                      disabled={busy}
+                    >
+                      新建文档
+                    </button>
+                  </div>
+                  <div className="content-tree">
+                    {tree.length === 0 ? (
+                      <p className="muted-text">这本书还没有目录或文档。</p>
+                    ) : (
+                      tree.map((item) => (
+                        <NodeItem
+                          key={`${item.kind}-${item.id}`}
+                          item={item}
+                          depth={0}
+                          selected_node={selected_node}
+                          node_drop={node_drop}
+                          on_select={set_selected_node}
+                          on_drag_start={handle_node_drag_start}
+                          on_drag_over={handle_node_drag_over}
+                          on_drop={(event, kind, id) => void handle_node_drop(event, kind, id)}
+                          on_drag_end={() => {
+                            set_dragging_node(null);
+                            set_node_drop(null);
+                          }}
+                        />
+                      ))
+                    )}
+                  </div>
                 </aside>
 
-                <section className="doc-editor-panel">
-                  {selected_doc_id ? (
+                <section className="node-detail-panel">
+                  {selected_directory ? (
+                    <div className="directory-detail">
+                      <h3>目录信息</h3>
+                      <label className="form-field">
+                        <span>目录名称</span>
+                        <input
+                          type="text"
+                          value={dir_name}
+                          onChange={(event) => set_dir_name(event.target.value)}
+                          placeholder="目录名称"
+                          disabled={busy}
+                        />
+                      </label>
+                      <label className="form-field">
+                        <span>目录介绍（可编辑）</span>
+                        <textarea
+                          rows={5}
+                          value={dir_description}
+                          onChange={(event) => set_dir_description(event.target.value)}
+                          placeholder="填写目录的介绍说明"
+                          disabled={busy}
+                        />
+                      </label>
+                      <div className="detail-actions">
+                        <button
+                          type="button"
+                          className="button-primary"
+                          onClick={handle_save_directory}
+                          disabled={
+                            busy ||
+                            !dir_name.trim() ||
+                            (dir_name.trim() === selected_directory.name &&
+                              dir_description.trim() === selected_directory.description)
+                          }
+                        >
+                          保存目录
+                        </button>
+                        <button
+                          type="button"
+                          className="button-secondary"
+                          onClick={() => void handle_delete_directory(selected_directory.id)}
+                          disabled={busy}
+                        >
+                          删除目录
+                        </button>
+                      </div>
+                      <p className="muted-text">
+                        创建时间：{format_time(selected_directory.created_at)} · 更新时间：
+                        {format_time(selected_directory.updated_at)}
+                      </p>
+                    </div>
+                  ) : selected_document_id ? (
                     doc_loading ? (
                       <div className="empty-hint">
                         <p>正在加载文档…</p>
@@ -658,36 +884,44 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
                       <div className="empty-hint">
                         <p className="view-error">{doc_error}</p>
                       </div>
-                    ) : loaded_document && loaded_document.id === selected_doc_id ? (
-                      <DocumentEditor
-                        key={loaded_document.id}
-                        initial_title={loaded_document.title}
-                        initial_content={loaded_document.content}
-                        on_persist={async (title, content) => {
-                          const updated = await document_save(loaded_document.id, title, content);
-                          set_documents((previous) =>
-                            previous.map((item) =>
-                              item.id === updated.id
-                                ? {
-                                    ...item,
-                                    title: updated.title,
-                                    updated_at: updated.updated_at,
-                                  }
-                                : item,
-                            ),
-                          );
-                        }}
-                      />
+                    ) : loaded_document && loaded_document.id === selected_document_id ? (
+                      <div className="document-detail">
+                        <div className="detail-actions">
+                          <button
+                            type="button"
+                            className="button-secondary"
+                            onClick={() => void handle_delete_document(loaded_document.id)}
+                            disabled={busy}
+                          >
+                            删除文档
+                          </button>
+                        </div>
+                        <DocumentEditor
+                          key={loaded_document.id}
+                          initial_title={loaded_document.title}
+                          initial_content={loaded_document.content}
+                          on_persist={async (title, content) => {
+                            const updated = await document_save(loaded_document.id, title, content);
+                            set_documents((previous) =>
+                              previous.map((item) =>
+                                item.id === updated.id
+                                  ? { ...item, title: updated.title, updated_at: updated.updated_at }
+                                  : item,
+                              ),
+                            );
+                          }}
+                        />
+                      </div>
                     ) : (
                       <div className="empty-hint">
-                        <h3>选择或新建一篇文档</h3>
-                        <p>文档将保存在当前书籍下，正文使用编辑器 JSON 格式存储。</p>
+                        <h3>选择或新建目录/文档</h3>
+                        <p>目录支持无限嵌套与介绍字段，文档可放在目录或书籍根级。</p>
                       </div>
                     )
                   ) : (
                     <div className="empty-hint">
-                      <h3>选择或新建一篇文档</h3>
-                      <p>文档将保存在当前书籍下，正文使用编辑器 JSON 格式存储。</p>
+                      <h3>选择目录或文档</h3>
+                      <p>在上方新建目录或文档，或拖拽节点调整顺序与归属。</p>
                     </div>
                   )}
                 </section>
@@ -696,7 +930,7 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
           ) : (
             <div className="empty-hint">
               <h3>从左侧选择一本书籍</h3>
-              <p>书籍支持无限嵌套，你可以在选中书籍后添加子书籍与文档。</p>
+              <p>书架中的书籍平级存放，可拖拽调整顺序；书籍内支持目录与文档混合层级。</p>
             </div>
           )}
         </div>

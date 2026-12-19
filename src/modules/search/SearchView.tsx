@@ -8,6 +8,7 @@ import "./SearchView.css";
 // 文档类型中文标签
 const KIND_LABELS: Record<string, string> = {
   book: "书籍",
+  directory: "目录",
   document: "文档",
   note: "小记",
 };
@@ -21,7 +22,9 @@ export default function SearchView({ on_open_result }: SearchViewProps) {
   // 搜索关键词
   const [keyword, set_keyword] = useState("");
   // 搜索范围
-  const [scope, set_scope] = useState<"all" | "books" | "documents" | "notes">("all");
+  const [scope, set_scope] = useState<
+    "all" | "books" | "directories" | "documents" | "notes"
+  >("all");
   // 检索结果
   const [results, set_results] = useState<SearchRecord[]>([]);
   // 是否已经执行过检索
@@ -69,12 +72,15 @@ export default function SearchView({ on_open_result }: SearchViewProps) {
         <select
           value={scope}
           onChange={(event) =>
-            set_scope(event.target.value as "all" | "books" | "documents" | "notes")
+            set_scope(
+              event.target.value as "all" | "books" | "directories" | "documents" | "notes",
+            )
           }
           disabled={loading}
         >
           <option value="all">全部范围</option>
           <option value="books">仅书籍</option>
+          <option value="directories">仅目录</option>
           <option value="documents">仅文档</option>
           <option value="notes">仅小记</option>
         </select>

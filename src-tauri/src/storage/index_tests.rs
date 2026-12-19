@@ -1,4 +1,4 @@
-use crate::domain::model::{AssetMeta, Book, Document, Note};
+use crate::domain::model::{AssetMeta, Book, Directory, Document, Note};
 use crate::infra::error::AppError;
 use crate::storage::file_store::FileStore;
 use crate::storage::index::{IndexStore, INDEX_SCHEMA_VERSION};
@@ -6,8 +6,8 @@ use serde_json::json;
 use tempfile::tempdir;
 
 // 构造带哈希占位内容的文档
-fn document_with_asset(book_id: &str, hash: &str) -> Document {
-    let mut document = Document::new(book_id, None, "带附件文档").expect("构造文档失败");
+fn document_with_asset(book_id: &str, directory_id: Option<String>, hash: &str) -> Document {
+    let mut document = Document::new(book_id, directory_id, "带附件文档", 0).expect("构造文档失败");
     document.content = json!({
         "type": "doc",
         "content": [
@@ -88,27 +88,44 @@ fn rebuild_from_files_populates_tables_and_metadata() {
         .expect("构造附件失败");
     store.save_asset_meta(&asset).expect("保存附件元数据失败");
 
-    let root_book = Book::new(None, "根书籍", 0).expect("构造书籍失败");
-    store.save_book(&root_book).expect("保存书籍失败");
-    let child_book = Book::new(Some(root_book.id.clone()), "子书籍", 0).expect("构造书籍失败");
-    store.save_book(&child_book).expect("保存书籍失败");
-    let document = document_with_asset(&root_book.id, &hash);
+    let book = Book::new("根书籍", 0).expect("构造书籍失败");
+    store.save_book(&book).expect("保存书籍失败");
+    let directory = Directory::new(&book.id, None, "第一卷", 0).expect("构造目录失败");
+    store.save_directory(&directory).expect("保存目录失败");
+    let child_directory = Directory::new(&book.id, Some(directory.id.clone()), "第一章", 0)
+        .expect("构造子目录失败");
+    store
+        .save_directory(&child_directory)
+        .expect("保存子目录失败");
+
+    let document =
+        document_with_asset(&book.id, Some(directory.id.clone()), &hash);
     store.save_document(&document).expect("保存文档失败");
+    let root_document = Document::new(&book.id, None, "根文档", 1).expect("构造文档失败");
+    store.save_document(&root_document).expect("保存文档失败");
     let note = Note::new("一则小记").expect("构造小记失败");
     store.save_note(&note).expect("保存小记失败");
 
     let mut index = IndexStore::open_in_memory().expect("打开内存索引失败");
     let stats = index.rebuild_from_files(&store).expect("重建索引失败");
 
-    assert_eq!(stats.book_count, 2);
-    assert_eq!(stats.document_count, 1);
+    assert_eq!(stats.book_count, 1);
+    assert_eq!(stats.directory_count, 2);
+    assert_eq!(stats.document_count, 2);
     assert_eq!(stats.note_count, 1);
     assert_eq!(stats.asset_count, 1);
-    assert_eq!(index.book_count().expect("统计书籍失败"), 2);
-    assert_eq!(index.document_count().expect("统计文档失败"), 1);
+    assert_eq!(index.book_count().expect("统计书籍失败"), 1);
+    assert_eq!(index.directory_count().expect("统计目录失败"), 2);
+    assert_eq!(index.document_count().expect("统计文档失败"), 2);
     assert_eq!(index.note_count().expect("统计小记失败"), 1);
     assert_eq!(index.asset_count().expect("统计附件失败"), 1);
     assert!(index.is_current_for(&stats.library_id).expect("检查索引状态失败"));
+    assert_eq!(
+        index
+            .directory_book_id(&directory.id)
+            .expect("查询目录所属书籍失败"),
+        Some(book.id.clone())
+    );
     assert_eq!(
         index
             .document_asset_hashes(&document.id)
@@ -124,9 +141,9 @@ fn rebuild_from_files_populates_tables_and_metadata() {
 #[test]
 fn rebuild_from_files_removes_stale_rows() {
     let (_dir, store) = initialized_store();
-    let book = Book::new(None, "书", 0).expect("构造书籍失败");
+    let book = Book::new("书", 0).expect("构造书籍失败");
     store.save_book(&book).expect("保存书籍失败");
-    let document = Document::new(&book.id, None, "文档").expect("构造文档失败");
+    let document = Document::new(&book.id, None, "文档", 0).expect("构造文档失败");
     store.save_document(&document).expect("保存文档失败");
     let mut index = IndexStore::open_in_memory().expect("打开内存索引失败");
     index.rebuild_from_files(&store).expect("首次重建失败");
@@ -141,23 +158,30 @@ fn rebuild_from_files_removes_stale_rows() {
 }
 
 #[test]
-fn remove_book_cascades_documents_and_asset_references() {
+fn remove_book_cascades_directories_documents_and_asset_references() {
     let (_dir, store) = initialized_store();
     let hash = "c".repeat(64);
-    let book = Book::new(None, "书", 0).expect("构造书籍失败");
+    let book = Book::new("书", 0).expect("构造书籍失败");
     store.save_book(&book).expect("保存书籍失败");
-    let document = document_with_asset(&book.id, &hash);
+    let directory = Directory::new(&book.id, None, "目录", 0).expect("构造目录失败");
+    store.save_directory(&directory).expect("保存目录失败");
+    let document = document_with_asset(&book.id, Some(directory.id.clone()), &hash);
     store.save_document(&document).expect("保存文档失败");
 
     let mut index = IndexStore::open_in_memory().expect("打开内存索引失败");
     index.upsert_book(&book).expect("写入书籍索引失败");
     index
+        .upsert_directory(&directory)
+        .expect("写入目录索引失败");
+    index
         .upsert_document(&document)
         .expect("写入文档索引失败");
     assert_eq!(index.document_count().expect("统计文档失败"), 1);
+    assert_eq!(index.directory_count().expect("统计目录失败"), 1);
 
     index.remove_book(&book.id).expect("删除书籍索引失败");
     assert_eq!(index.book_count().expect("统计书籍失败"), 0);
+    assert_eq!(index.directory_count().expect("统计目录失败"), 0);
     assert_eq!(index.document_count().expect("统计文档失败"), 0);
     assert!(index
         .document_asset_hashes(&document.id)
@@ -166,13 +190,39 @@ fn remove_book_cascades_documents_and_asset_references() {
 }
 
 #[test]
+fn upsert_and_remove_directory_updates_index() {
+    let mut index = IndexStore::open_in_memory().expect("打开内存索引失败");
+    let directory = Directory::new("book-id", None, "目录", 0).expect("构造目录失败");
+    index
+        .upsert_directory(&directory)
+        .expect("写入目录索引失败");
+    assert_eq!(index.directory_count().expect("统计目录失败"), 1);
+    assert_eq!(
+        index
+            .directory_book_id(&directory.id)
+            .expect("查询目录书籍失败"),
+        Some("book-id".to_string())
+    );
+    index
+        .remove_directory(&directory.id)
+        .expect("删除目录索引失败");
+    assert_eq!(index.directory_count().expect("统计目录失败"), 0);
+    assert_eq!(
+        index
+            .directory_book_id(&directory.id)
+            .expect("查询目录书籍失败"),
+        None
+    );
+}
+
+#[test]
 fn upsert_document_replaces_previous_asset_references() {
     let (_dir, store) = initialized_store();
-    let book = Book::new(None, "书", 0).expect("构造书籍失败");
+    let book = Book::new("书", 0).expect("构造书籍失败");
     store.save_book(&book).expect("保存书籍失败");
     let first_hash = "d".repeat(64);
     let second_hash = "e".repeat(64);
-    let mut document = document_with_asset(&book.id, &first_hash);
+    let mut document = document_with_asset(&book.id, None, &first_hash);
 
     let mut index = IndexStore::open_in_memory().expect("打开内存索引失败");
     index
@@ -241,17 +291,22 @@ fn is_current_for_rejects_mismatched_library_or_version() {
 fn remove_missing_entities_are_noop() {
     let mut index = IndexStore::open_in_memory().expect("打开内存索引失败");
     index.remove_book("missing").expect("删除不存在书籍应成功");
+    index.remove_directory("missing").expect("删除不存在目录应成功");
     index.remove_document("missing").expect("删除不存在文档应成功");
     index.remove_note("missing").expect("删除不存在小记应成功");
     index.remove_asset("missing").expect("删除不存在附件应成功");
 }
 
 #[test]
-fn search_matches_books_documents_notes_and_escapes_wildcards() {
+fn search_matches_books_directories_documents_notes_and_escapes_wildcards() {
     let (_dir, store) = initialized_store();
-    let book = Book::new(None, "Rust 指南", 0).expect("构造书籍失败");
+    let book = Book::new("Rust 指南", 0).expect("构造书籍失败");
     store.save_book(&book).expect("保存书籍失败");
-    let mut document = Document::new(&book.id, None, "学习笔记").expect("构造文档失败");
+    let mut directory = Directory::new(&book.id, None, "编辑器目录", 0).expect("构造目录失败");
+    directory.description = "收录 ProseMirror 相关章节".to_string();
+    store.save_directory(&directory).expect("保存目录失败");
+    let mut document = Document::new(&book.id, Some(directory.id.clone()), "学习笔记", 0)
+        .expect("构造文档失败");
     document.content = json!({
         "type": "doc",
         "content": [
@@ -276,10 +331,16 @@ fn search_matches_books_documents_notes_and_escapes_wildcards() {
     assert_eq!(book_hits[0].kind, "book");
     assert_eq!(book_hits[0].id, book.id);
 
+    let dir_hits = index.search("ProseMirror", 10).expect("检索目录失败");
+    assert_eq!(dir_hits.len(), 1);
+    assert_eq!(dir_hits[0].kind, "directory");
+    assert_eq!(dir_hits[0].id, directory.id);
+    assert_eq!(dir_hits[0].book_id.as_deref(), Some(book.id.as_str()));
+
     let doc_hits = index.search("编辑器内核", 10).expect("检索文档失败");
     assert_eq!(doc_hits.len(), 1);
     assert_eq!(doc_hits[0].kind, "document");
-    assert_eq!(doc_hits[0].book_id.as_deref(), Some(book.id.as_str()));
+    assert_eq!(doc_hits[0].id, document.id);
 
     let note_hits = index.search("检索测试", 10).expect("检索小记失败");
     assert_eq!(note_hits.len(), 1);

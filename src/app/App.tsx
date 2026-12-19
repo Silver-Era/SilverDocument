@@ -15,6 +15,7 @@ type NavSection = "bookshelf" | "notes" | "search" | "settings";
 // 跨视图跳转目标
 type JumpTarget =
   | { kind: "book"; book_id: string }
+  | { kind: "directory"; book_id: string; directory_id: string }
   | { kind: "document"; book_id: string; document_id: string }
   | { kind: "note"; note_id: string };
 
@@ -66,6 +67,9 @@ function App() {
   function handle_open_search_result(record: SearchRecord) {
     if (record.kind === "book") {
       set_jump_target({ kind: "book", book_id: record.id });
+      setActiveSection("bookshelf");
+    } else if (record.kind === "directory" && record.book_id) {
+      set_jump_target({ kind: "directory", book_id: record.book_id, directory_id: record.id });
       setActiveSection("bookshelf");
     } else if (record.kind === "document" && record.book_id) {
       set_jump_target({ kind: "document", book_id: record.book_id, document_id: record.id });
@@ -169,6 +173,8 @@ function App() {
               jump_target && jump_target.kind !== "note"
                 ? {
                     book_id: jump_target.book_id,
+                    directory_id:
+                      jump_target.kind === "directory" ? jump_target.directory_id : undefined,
                     document_id:
                       jump_target.kind === "document" ? jump_target.document_id : undefined,
                   }

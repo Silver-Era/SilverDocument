@@ -3,6 +3,10 @@ use crate::domain::validation::{normalize_optional_title, validate_document_cont
 use crate::infra::error::AppError;
 use crate::infra::time::now_iso8601;
 use crate::services::library_service::LibrarySession;
+use crate::services::ordering::{
+    apply_orders, build_order_map, container_children, ensure_directory_in_book, next_sort_order,
+    ChildKind, ChildRef,
+};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -11,24 +15,11 @@ use serde_json::Value;
 pub struct DocumentSummary {
     pub id: String,
     pub book_id: String,
+    pub directory_id: Option<String>,
     pub title: String,
+    pub sort_order: i64,
     pub created_at: String,
     pub updated_at: String,
-}
-
-// 在指定书籍下创建文档
-pub fn create_document(
-    session: &mut LibrarySession,
-    book_id: &str,
-    parent_node_id: Option<String>,
-    title: &str,
-) -> Result<Document, AppError> {
-    // 所属书籍必须存在
-    session.store.load_book(book_id)?;
-    let document = Document::new(book_id, parent_node_id, title)?;
-    session.store.save_document(&document)?;
-    session.index.upsert_document(&document)?;
-    Ok(document)
 }
 
 // 获取指定书籍下的文档摘要列表
@@ -44,11 +35,35 @@ pub fn list_documents(
         .map(|document| DocumentSummary {
             id: document.id,
             book_id: document.book_id,
+            directory_id: document.directory_id,
             title: document.title,
+            sort_order: document.sort_order,
             created_at: document.created_at,
             updated_at: document.updated_at,
         })
         .collect())
+}
+
+// 在指定书籍或目录下创建文档
+pub fn create_document(
+    session: &mut LibrarySession,
+    book_id: &str,
+    directory_id: Option<String>,
+    title: &str,
+) -> Result<Document, AppError> {
+    // 所属书籍必须存在
+    session.store.load_book(book_id)?;
+    // 目录必须属于同一本书
+    if let Some(directory) = &directory_id {
+        ensure_directory_in_book(session, book_id, directory)?;
+    }
+    let directories = session.store.list_directories(book_id)?;
+    let documents = session.store.list_documents(book_id)?;
+    let sort_order = next_sort_order(&directories, &documents, directory_id.as_deref());
+    let document = Document::new(book_id, directory_id, title, sort_order)?;
+    session.store.save_document(&document)?;
+    session.index.upsert_document(&document)?;
+    Ok(document)
 }
 
 // 按 ID 加载文档
@@ -83,29 +98,113 @@ pub fn save_document(
     Ok(document)
 }
 
-// 移动文档到指定书籍（可选指定书籍内部节点）
+// 移动文档：可跨书籍/目录，并按目标索引位置插入排序
 pub fn move_document(
     session: &mut LibrarySession,
     id: &str,
     target_book_id: &str,
-    parent_node_id: Option<String>,
+    target_directory_id: Option<String>,
+    index: usize,
 ) -> Result<Document, AppError> {
     let old_book_id = find_document_book_id(session, id)?;
-    // 目标书籍必须存在
+    // 目标书籍与目录必须存在且匹配
     session.store.load_book(target_book_id)?;
+    if let Some(directory_id) = &target_directory_id {
+        ensure_directory_in_book(session, target_book_id, directory_id)?;
+    }
     let mut document = session.store.load_document(&old_book_id, id)?;
-    // 校验目标节点 ID 格式
-    if let Some(node_id) = &parent_node_id {
-        crate::infra::id::validate_id(node_id)?;
+    let now = now_iso8601();
+
+    if old_book_id == target_book_id {
+        let book_id = old_book_id.clone();
+        let mut directories = session.store.list_directories(&book_id)?;
+        let mut documents = session.store.list_documents(&book_id)?;
+        // 从列表中移除待移动文档，仅对其余项重排
+        documents.retain(|item| item.id != id);
+        let old_parent_id = document.directory_id.clone();
+        let old_siblings: Vec<ChildRef> =
+            container_children(&directories, &documents, old_parent_id.as_deref());
+        let mut target_siblings: Vec<ChildRef> =
+            container_children(&directories, &documents, target_directory_id.as_deref());
+        let target_index = index.min(target_siblings.len());
+        target_siblings.insert(
+            target_index,
+            ChildRef {
+                kind: ChildKind::Document,
+                id: id.to_string(),
+                sort_order: 0,
+            },
+        );
+        let order_map = if old_parent_id == target_directory_id {
+            build_order_map(&[target_siblings])
+        } else {
+            build_order_map(&[old_siblings, target_siblings])
+        };
+        apply_orders(session, &mut directories, &mut documents, &order_map, &now)?;
+        document.book_id = target_book_id.to_string();
+        document.directory_id = target_directory_id;
+        document.sort_order = *order_map
+            .get(&(ChildKind::Document, id.to_string()))
+            .unwrap_or(&document.sort_order);
+        document.updated_at = now;
+        session.store.save_document(&document)?;
+        session.index.upsert_document(&document)?;
+        return Ok(document);
     }
+
+    // 跨书移动：先重排原书籍容器
+    let mut old_directories = session.store.list_directories(&old_book_id)?;
+    let mut old_documents = session.store.list_documents(&old_book_id)?;
+    old_documents.retain(|item| item.id != id);
+    let old_siblings: Vec<ChildRef> = container_children(
+        &old_directories,
+        &old_documents,
+        document.directory_id.as_deref(),
+    );
+    let old_order_map = build_order_map(&[old_siblings]);
+    apply_orders(
+        session,
+        &mut old_directories,
+        &mut old_documents,
+        &old_order_map,
+        &now,
+    )?;
+
+    // 再计算目标书籍容器顺序
+    let mut target_directories = session.store.list_directories(target_book_id)?;
+    let mut target_documents = session.store.list_documents(target_book_id)?;
+    let mut target_siblings: Vec<ChildRef> = container_children(
+        &target_directories,
+        &target_documents,
+        target_directory_id.as_deref(),
+    );
+    let target_index = index.min(target_siblings.len());
+    target_siblings.insert(
+        target_index,
+        ChildRef {
+            kind: ChildKind::Document,
+            id: id.to_string(),
+            sort_order: 0,
+        },
+    );
+    let target_order_map = build_order_map(&[target_siblings]);
+    apply_orders(
+        session,
+        &mut target_directories,
+        &mut target_documents,
+        &target_order_map,
+        &now,
+    )?;
+
     document.book_id = target_book_id.to_string();
-    document.parent_node_id = parent_node_id;
-    document.updated_at = now_iso8601();
+    document.directory_id = target_directory_id;
+    document.sort_order = *target_order_map
+        .get(&(ChildKind::Document, id.to_string()))
+        .unwrap_or(&0);
+    document.updated_at = now;
+    // 先写入目标书籍目录，再删除旧文件并同步索引
     session.store.save_document(&document)?;
-    // 跨书移动时清理旧文件
-    if old_book_id != target_book_id {
-        session.store.delete_document(&old_book_id, id)?;
-    }
+    session.store.delete_document(&old_book_id, id)?;
     session.index.upsert_document(&document)?;
     Ok(document)
 }

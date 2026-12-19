@@ -34,32 +34,27 @@ impl Library {
     }
 }
 
-// 书籍元数据（以 parent_id 自引用表达无限嵌套）
+// 书籍元数据（书架内平级存放，按 sort_order 排序）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Book {
     pub schema_version: u32,
     pub id: String,
-    pub parent_id: Option<String>,
     pub name: String,
     pub sort_order: i64,
     pub description: String,
     pub created_at: String,
     pub updated_at: String,
+    #[serde(default)]
     pub deleted_at: Option<String>,
 }
 
 impl Book {
     // 创建新的书籍元数据
-    pub fn new(parent_id: Option<String>, name: &str, sort_order: i64) -> Result<Self, AppError> {
-        // 校验父书籍 ID 格式
-        if let Some(parent) = &parent_id {
-            validate_id(parent)?;
-        }
+    pub fn new(name: &str, sort_order: i64) -> Result<Self, AppError> {
         let now = now_iso8601();
         Ok(Self {
             schema_version: CURRENT_SCHEMA_VERSION,
             id: new_id(),
-            parent_id,
             name: normalize_required_name(name, "书籍名称")?,
             sort_order,
             description: String::new(),
@@ -70,15 +65,60 @@ impl Book {
     }
 }
 
-// 文档元数据与正文
+// 目录元数据（书籍内部层级，可无限嵌套，带可编辑介绍字段）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Directory {
+    pub schema_version: u32,
+    pub id: String,
+    pub book_id: String,
+    pub parent_id: Option<String>,
+    pub name: String,
+    pub description: String,
+    pub sort_order: i64,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl Directory {
+    // 创建新的目录元数据
+    pub fn new(
+        book_id: &str,
+        parent_id: Option<String>,
+        name: &str,
+        sort_order: i64,
+    ) -> Result<Self, AppError> {
+        validate_id(book_id)?;
+        // 校验父目录 ID 格式
+        if let Some(parent) = &parent_id {
+            validate_id(parent)?;
+        }
+        let now = now_iso8601();
+        Ok(Self {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            id: new_id(),
+            book_id: book_id.to_string(),
+            parent_id,
+            name: normalize_required_name(name, "目录名称")?,
+            description: String::new(),
+            sort_order,
+            created_at: now.clone(),
+            updated_at: now,
+        })
+    }
+}
+
+// 文档元数据与正文（可挂在目录下或直接位于书籍根下）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Document {
     pub schema_version: u32,
     pub id: String,
     pub book_id: String,
-    pub parent_node_id: Option<String>,
+    #[serde(default)]
+    pub directory_id: Option<String>,
     pub title: String,
     pub content: Value,
+    #[serde(default)]
+    pub sort_order: i64,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -87,13 +127,14 @@ impl Document {
     // 创建新的空文档
     pub fn new(
         book_id: &str,
-        parent_node_id: Option<String>,
+        directory_id: Option<String>,
         title: &str,
+        sort_order: i64,
     ) -> Result<Self, AppError> {
         validate_id(book_id)?;
-        // 校验所属书籍内部节点 ID 格式
-        if let Some(node_id) = &parent_node_id {
-            validate_id(node_id)?;
+        // 校验所属目录 ID 格式
+        if let Some(directory_id) = &directory_id {
+            validate_id(directory_id)?;
         }
         let normalized_title = normalize_optional_title(title, "文档标题")?;
         let now = now_iso8601();
@@ -101,7 +142,7 @@ impl Document {
             schema_version: CURRENT_SCHEMA_VERSION,
             id: new_id(),
             book_id: book_id.to_string(),
-            parent_node_id,
+            directory_id,
             // 空标题使用默认标题
             title: if normalized_title.is_empty() {
                 "未命名文档".to_string()
@@ -109,6 +150,7 @@ impl Document {
                 normalized_title
             },
             content: empty_document_content(),
+            sort_order,
             created_at: now.clone(),
             updated_at: now,
         })

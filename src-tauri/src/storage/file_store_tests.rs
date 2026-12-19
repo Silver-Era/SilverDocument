@@ -1,5 +1,5 @@
 use super::atomic::{read_json, write_json_atomic};
-use crate::domain::model::{AssetMeta, Book, Document, Library, Note};
+use crate::domain::model::{AssetMeta, Book, Directory, Document, Library, Note};
 use crate::domain::validation::validate_hash;
 use crate::infra::error::AppError;
 use crate::infra::id::{new_id, validate_id};
@@ -34,13 +34,11 @@ fn create_library_persists_metadata_and_layout() {
     let (dir, store) = temp_store();
     let library = store.create_library("  我的文档库  ").expect("创建文档库失败");
 
-    // 名称应被规范化并写入磁盘
     assert_eq!(library.name, "我的文档库");
     assert_eq!(library.schema_version, 1);
     assert!(!library.id.is_empty());
     let loaded = store.open_library().expect("读取文档库失败");
     assert_eq!(loaded, library);
-    // 目录骨架应齐备
     assert!(dir.path().join("library.json").is_file());
     assert!(dir.path().join("books").is_dir());
     assert!(dir.path().join("notes").is_dir());
@@ -74,7 +72,7 @@ fn write_json_atomic_overwrites_existing_file() {
 #[test]
 fn save_and_load_book_roundtrip() {
     let (_dir, store) = initialized_store();
-    let book = Book::new(None, "第一卷", 1).expect("构造书籍失败");
+    let book = Book::new("第一卷", 1).expect("构造书籍失败");
     store.save_book(&book).expect("保存书籍失败");
 
     let loaded = store.load_book(&book.id).expect("读取书籍失败");
@@ -85,8 +83,8 @@ fn save_and_load_book_roundtrip() {
 #[test]
 fn list_books_sorts_by_sort_order_and_id() {
     let (_dir, store) = initialized_store();
-    let second = Book::new(None, "第二本", 2).expect("构造书籍失败");
-    let first = Book::new(None, "第一本", 1).expect("构造书籍失败");
+    let second = Book::new("第二本", 2).expect("构造书籍失败");
+    let first = Book::new("第一本", 1).expect("构造书籍失败");
     store.save_book(&second).expect("保存书籍失败");
     store.save_book(&first).expect("保存书籍失败");
 
@@ -109,6 +107,10 @@ fn paths_reject_invalid_ids() {
     assert_error_code(store.paths().book_file("../escape"), "invalid_id");
     assert_error_code(store.paths().note_file("a/b"), "invalid_id");
     assert_error_code(store.paths().document_file("book", ""), "invalid_id");
+    assert_error_code(
+        store.paths().directory_file("book", "../dir"),
+        "invalid_id",
+    );
 }
 
 #[test]
@@ -117,7 +119,6 @@ fn new_ids_are_unique_and_valid() {
     for id in &ids {
         validate_id(id).expect("生成的 ID 应合法");
     }
-    // 时间有序 UUIDv7 应保持唯一
     let mut unique = ids.clone();
     unique.sort();
     unique.dedup();
@@ -125,11 +126,48 @@ fn new_ids_are_unique_and_valid() {
 }
 
 #[test]
-fn save_and_load_document_roundtrip() {
+fn save_load_list_and_delete_directory_roundtrip() {
     let (_dir, store) = initialized_store();
-    let book = Book::new(None, "技术书", 0).expect("构造书籍失败");
+    let book = Book::new("技术书", 0).expect("构造书籍失败");
     store.save_book(&book).expect("保存书籍失败");
-    let mut document = Document::new(&book.id, None, "  第一篇  ").expect("构造文档失败");
+    let mut root_dir =
+        Directory::new(&book.id, None, "第一卷", 0).expect("构造目录失败");
+    root_dir.description = "第一卷介绍".to_string();
+    store.save_directory(&root_dir).expect("保存目录失败");
+    let child_dir = Directory::new(&book.id, Some(root_dir.id.clone()), "第一章", 0)
+        .expect("构造子目录失败");
+    store.save_directory(&child_dir).expect("保存子目录失败");
+
+    let loaded = store
+        .load_directory(&book.id, &root_dir.id)
+        .expect("读取目录失败");
+    assert_eq!(loaded, root_dir);
+    assert_eq!(loaded.description, "第一卷介绍");
+    let directories = store.list_directories(&book.id).expect("列出目录失败");
+    assert_eq!(directories.len(), 2);
+
+    store
+        .delete_directory(&book.id, &child_dir.id)
+        .expect("删除目录失败");
+    assert_eq!(
+        store.list_directories(&book.id).expect("列出目录失败").len(),
+        1
+    );
+    assert_error_code(
+        store.delete_directory(&book.id, &child_dir.id),
+        "not_found",
+    );
+}
+
+#[test]
+fn save_and_load_document_roundtrip_with_directory_and_order() {
+    let (_dir, store) = initialized_store();
+    let book = Book::new("技术书", 0).expect("构造书籍失败");
+    store.save_book(&book).expect("保存书籍失败");
+    let directory = Directory::new(&book.id, None, "第一章", 0).expect("构造目录失败");
+    store.save_directory(&directory).expect("保存目录失败");
+    let mut document = Document::new(&book.id, Some(directory.id.clone()), "  第一篇  ", 3)
+        .expect("构造文档失败");
     document.content = json!({
         "type": "doc",
         "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "正文" }] }]
@@ -141,19 +179,23 @@ fn save_and_load_document_roundtrip() {
         .expect("读取文档失败");
     assert_eq!(loaded, document);
     assert_eq!(loaded.title, "第一篇");
+    assert_eq!(loaded.directory_id.as_deref(), Some(directory.id.as_str()));
+    assert_eq!(loaded.sort_order, 3);
 }
 
 #[test]
 fn new_document_defaults_empty_title_and_content() {
-    let document = Document::new("book-id", None, "   ").expect("构造文档失败");
+    let document = Document::new("book-id", None, "   ", 0).expect("构造文档失败");
     assert_eq!(document.title, "未命名文档");
     assert_eq!(document.content["type"], "doc");
+    assert_eq!(document.directory_id, None);
+    assert_eq!(document.sort_order, 0);
 }
 
 #[test]
 fn save_document_rejects_invalid_content() {
     let (_dir, store) = initialized_store();
-    let mut document = Document::new("book-id", None, "标题").expect("构造文档失败");
+    let mut document = Document::new("book-id", None, "标题", 0).expect("构造文档失败");
     document.content = json!({ "type": "paragraph" });
     assert_error_code(store.save_document(&document), "validation");
 }
@@ -161,33 +203,33 @@ fn save_document_rejects_invalid_content() {
 #[test]
 fn save_document_rejects_non_array_content_children() {
     let (_dir, store) = initialized_store();
-    let mut document = Document::new("book-id", None, "标题").expect("构造文档失败");
+    let mut document = Document::new("book-id", None, "标题", 0).expect("构造文档失败");
     document.content = json!({ "type": "doc", "content": "bad" });
     assert_error_code(store.save_document(&document), "validation");
 }
 
 #[test]
-fn list_documents_returns_saved_documents_sorted() {
+fn list_documents_sorts_by_sort_order_then_id() {
     let (_dir, store) = initialized_store();
-    let book = Book::new(None, "技术书", 0).expect("构造书籍失败");
+    let book = Book::new("技术书", 0).expect("构造书籍失败");
     store.save_book(&book).expect("保存书籍失败");
-    let first = Document::new(&book.id, None, "一").expect("构造文档失败");
-    let second = Document::new(&book.id, None, "二").expect("构造文档失败");
-    store.save_document(&second).expect("保存文档失败");
-    store.save_document(&first).expect("保存文档失败");
+    let later = Document::new(&book.id, None, "后", 5).expect("构造文档失败");
+    let earlier = Document::new(&book.id, None, "前", 1).expect("构造文档失败");
+    store.save_document(&later).expect("保存文档失败");
+    store.save_document(&earlier).expect("保存文档失败");
 
     let documents = store.list_documents(&book.id).expect("列出文档失败");
     assert_eq!(documents.len(), 2);
-    assert_eq!(documents[0].id, first.id);
-    assert_eq!(documents[1].id, second.id);
+    assert_eq!(documents[0].id, earlier.id);
+    assert_eq!(documents[1].id, later.id);
 }
 
 #[test]
 fn delete_document_removes_file_and_missing_returns_not_found() {
     let (_dir, store) = initialized_store();
-    let book = Book::new(None, "技术书", 0).expect("构造书籍失败");
+    let book = Book::new("技术书", 0).expect("构造书籍失败");
     store.save_book(&book).expect("保存书籍失败");
-    let document = Document::new(&book.id, None, "待删除").expect("构造文档失败");
+    let document = Document::new(&book.id, None, "待删除", 0).expect("构造文档失败");
     store.save_document(&document).expect("保存文档失败");
     store
         .delete_document(&book.id, &document.id)
@@ -264,10 +306,11 @@ fn asset_validation_rejects_bad_hash_and_extension() {
 }
 
 #[test]
-fn book_or_document_names_reject_control_characters() {
-    let result = Book::new(None, "坏\u{0007}名字", 0);
+fn book_or_directory_names_reject_control_characters() {
+    let result = Book::new("坏\u{0007}名字", 0);
     assert_error_code(result, "validation");
-
+    let result = Directory::new("book-id", None, "坏\u{0007}目录", 0);
+    assert_error_code(result, "validation");
     let result = Library::new("   ");
     assert_error_code(result, "validation");
 }
