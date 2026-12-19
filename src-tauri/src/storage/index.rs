@@ -369,6 +369,18 @@ impl IndexStore {
         Ok(count.max(0) as usize)
     }
 
+    // 查询文档所属书籍 ID
+    pub fn document_book_id(&self, document_id: &str) -> Result<Option<String>, AppError> {
+        self.conn
+            .query_row(
+                "SELECT book_id FROM documents WHERE id = ?1",
+                params![document_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(db_err)
+    }
+
     // 查询文档引用的附件哈希
     pub fn document_asset_hashes(&self, document_id: &str) -> Result<Vec<String>, AppError> {
         let mut stmt = self

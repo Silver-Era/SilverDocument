@@ -1,0 +1,214 @@
+use crate::domain::model::Library;
+use crate::infra::error::AppError;
+use crate::infra::time::now_iso8601;
+use crate::storage::atomic::{read_json, write_json_atomic};
+use crate::storage::file_store::FileStore;
+use crate::storage::index::IndexStore;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+// 最近文档库记录上限
+const MAX_RECENT: usize = 10;
+
+// 当前文档库信息
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LibraryInfo {
+    pub root: String,
+    pub library: Library,
+}
+
+// 最近打开的文档库条目
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecentEntry {
+    pub root: String,
+    pub name: String,
+    pub opened_at: String,
+}
+
+// 已打开的文档库会话
+pub struct LibrarySession {
+    pub root: PathBuf,
+    pub store: FileStore,
+    pub index: IndexStore,
+    pub library: Library,
+}
+
+impl LibrarySession {
+    // 创建新文档库并初始化索引
+    pub fn create(root: &Path, name: &str) -> Result<Self, AppError> {
+        let store = FileStore::new(root);
+        let library = store.create_library(name)?;
+        let index = IndexStore::open(&store.paths().index_file())?;
+        let mut session = Self {
+            root: root.to_path_buf(),
+            store,
+            index,
+            library,
+        };
+        // 初始化索引元数据，使索引与新建文档库匹配
+        session.index.rebuild_from_files(&session.store)?;
+        Ok(session)
+    }
+
+    // 打开已有文档库并在索引缺失或过期时重建
+    pub fn open(root: &Path) -> Result<Self, AppError> {
+        let store = FileStore::new(root);
+        let library = store.open_library()?;
+        let index = IndexStore::open(&store.paths().index_file())?;
+        let mut session = Self {
+            root: root.to_path_buf(),
+            store,
+            index,
+            library,
+        };
+        // 索引与当前文档库不匹配时从文件真源重建
+        if !session.index.is_current_for(&session.library.id)? {
+            session.index.rebuild_from_files(&session.store)?;
+        }
+        Ok(session)
+    }
+
+    // 获取当前文档库信息
+    pub fn info(&self) -> LibraryInfo {
+        LibraryInfo {
+            root: self.root.to_string_lossy().into_owned(),
+            library: self.library.clone(),
+        }
+    }
+}
+
+// 应用运行状态：当前文档库会话与最近文档库记录
+pub struct AppState {
+    recent_file: PathBuf,
+    session: Mutex<Option<LibrarySession>>,
+}
+
+impl AppState {
+    // 创建应用状态
+    pub fn new(recent_file: PathBuf) -> Self {
+        Self {
+            recent_file,
+            session: Mutex::new(None),
+        }
+    }
+
+    // 获取最近记录文件路径
+    pub fn recent_file(&self) -> &Path {
+        &self.recent_file
+    }
+
+    // 在当前会话上执行操作，未打开文档库时返回冲突错误
+    pub fn with_session<T>(
+        &self,
+        action: impl FnOnce(&mut LibrarySession) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        let mut guard = self
+            .session
+            .lock()
+            .map_err(|_| AppError::database("文档库会话锁异常"))?;
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AppError::Conflict("尚未打开文档库".to_string()))?;
+        action(session)
+    }
+
+    // 读取当前会话信息
+    pub fn current_info(&self) -> Result<Option<LibraryInfo>, AppError> {
+        let guard = self
+            .session
+            .lock()
+            .map_err(|_| AppError::database("文档库会话锁异常"))?;
+        Ok(guard.as_ref().map(LibrarySession::info))
+    }
+
+    // 替换当前会话（打开或创建文档库后调用）
+    fn replace_session(&self, session: LibrarySession) -> Result<LibraryInfo, AppError> {
+        let info = session.info();
+        let mut guard = self
+            .session
+            .lock()
+            .map_err(|_| AppError::database("文档库会话锁异常"))?;
+        *guard = Some(session);
+        Ok(info)
+    }
+
+    // 关闭当前会话
+    fn close_session(&self) -> Result<(), AppError> {
+        let mut guard = self
+            .session
+            .lock()
+            .map_err(|_| AppError::database("文档库会话锁异常"))?;
+        *guard = None;
+        Ok(())
+    }
+}
+
+// 创建文档库并设为当前会话
+pub fn create_library(state: &AppState, root: &str, name: &str) -> Result<LibraryInfo, AppError> {
+    let root_path = normalize_root(root)?;
+    let session = LibrarySession::create(&root_path, name)?;
+    let info = session.info();
+    remember_recent(state.recent_file(), &info)?;
+    state.replace_session(session)
+}
+
+// 打开文档库并设为当前会话
+pub fn open_library(state: &AppState, root: &str) -> Result<LibraryInfo, AppError> {
+    let root_path = normalize_root(root)?;
+    let session = LibrarySession::open(&root_path)?;
+    let info = session.info();
+    remember_recent(state.recent_file(), &info)?;
+    state.replace_session(session)
+}
+
+// 获取当前文档库信息
+pub fn current_library(state: &AppState) -> Result<Option<LibraryInfo>, AppError> {
+    state.current_info()
+}
+
+// 关闭当前文档库
+pub fn close_library(state: &AppState) -> Result<(), AppError> {
+    state.close_session()
+}
+
+// 获取最近打开的文档库列表
+pub fn recent_libraries(state: &AppState) -> Result<Vec<RecentEntry>, AppError> {
+    read_recent(state.recent_file())
+}
+
+// 规范化文档库根目录字符串
+fn normalize_root(root: &str) -> Result<PathBuf, AppError> {
+    let trimmed = root.trim();
+    // 根目录不能为空
+    if trimmed.is_empty() {
+        return Err(AppError::Validation("文档库目录不能为空".to_string()));
+    }
+    Ok(PathBuf::from(trimmed))
+}
+
+// 读取最近文档库列表
+fn read_recent(path: &Path) -> Result<Vec<RecentEntry>, AppError> {
+    // 文件尚不存在视为空列表
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    read_json(path)
+}
+
+// 记录最近打开的文档库
+fn remember_recent(path: &Path, info: &LibraryInfo) -> Result<(), AppError> {
+    let mut entries = read_recent(path)?;
+    // 相同目录去重并置顶
+    entries.retain(|entry| entry.root != info.root);
+    entries.insert(
+        0,
+        RecentEntry {
+            root: info.root.clone(),
+            name: info.library.name.clone(),
+            opened_at: now_iso8601(),
+        },
+    );
+    entries.truncate(MAX_RECENT);
+    write_json_atomic(path, &entries)
+}

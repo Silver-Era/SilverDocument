@@ -1,0 +1,42 @@
+use crate::domain::model::Document;
+use crate::infra::error::AppError;
+use crate::services::document_service;
+use crate::services::library_service::AppState;
+use serde_json::Value;
+use tauri::State;
+
+// 在指定书籍下创建文档
+#[tauri::command(rename_all = "snake_case")]
+pub fn document_create(
+    state: State<'_, AppState>,
+    book_id: String,
+    parent_node_id: Option<String>,
+    title: String,
+) -> Result<Document, AppError> {
+    state.with_session(|session| {
+        document_service::create_document(session, &book_id, parent_node_id, &title)
+    })
+}
+
+// 按 ID 加载文档
+#[tauri::command(rename_all = "snake_case")]
+pub fn document_load(state: State<'_, AppState>, id: String) -> Result<Document, AppError> {
+    state.with_session(|session| document_service::load_document(session, &id))
+}
+
+// 保存文档标题与正文
+#[tauri::command(rename_all = "snake_case")]
+pub fn document_save(
+    state: State<'_, AppState>,
+    id: String,
+    title: Option<String>,
+    content: Value,
+) -> Result<Document, AppError> {
+    state.with_session(|session| document_service::save_document(session, &id, title, content))
+}
+
+// 删除文档
+#[tauri::command(rename_all = "snake_case")]
+pub fn document_delete(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
+    state.with_session(|session| document_service::delete_document(session, &id))
+}
