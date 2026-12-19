@@ -151,3 +151,18 @@
 .rich-editor-content s {
   text-decoration: line-through;
 }
+
+.rich-editor-content mark {
+  padding: 0 2px;
+  border-radius: 2px;
+  background: #f7e7a8;
+  color: inherit;
+}
+
+.rich-editor-content p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--color-muted);
+  pointer-events: none;
+}

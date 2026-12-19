@@ -1,7 +1,9 @@
 import StarterKit from "@tiptap/starter-kit";
+import Highlight from "@tiptap/extension-highlight";
+import Placeholder from "@tiptap/extension-placeholder";
 import { Attachment } from "./attachment_node";
 
-// 编辑器扩展集合：基础排版、下划线、删除线、标题、列表、链接、历史撤销、附件节点
+// 编辑器扩展集合：基础排版、下划线、删除线、高亮、占位提示、附件节点等
 export const EDITOR_EXTENSIONS = [
   StarterKit.configure({
     heading: { levels: [1, 2, 3] },
@@ -10,6 +12,11 @@ export const EDITOR_EXTENSIONS = [
       autolink: true,
       HTMLAttributes: { class: "editor-link" },
     },
+  }),
+  Highlight.configure({ multicolor: false }),
+  Placeholder.configure({
+    placeholder: "开始书写…",
+    emptyEditorClass: "is-editor-empty",
   }),
   Attachment,
 ];

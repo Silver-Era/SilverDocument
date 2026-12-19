@@ -199,6 +199,13 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
           />
           <ToolbarButton
             editor={editor}
+            label="高亮"
+            title="文本高亮 (Ctrl+Shift+H)"
+            active={editor.isActive("highlight")}
+            on_click={() => editor.chain().focus().toggleHighlight().run()}
+          />
+          <ToolbarButton
+            editor={editor}
             label="行内代码"
             title="行内代码 (Ctrl+E)"
             active={editor.isActive("code")}
@@ -210,6 +217,12 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
             title="插入或编辑链接"
             active={editor.isActive("link")}
             on_click={handle_link}
+          />
+          <ToolbarButton
+            editor={editor}
+            label="清除格式"
+            title="清除选中内容的全部格式与块样式"
+            on_click={() => editor.chain().focus().unsetAllMarks().clearNodes().run()}
           />
         </div>
         <div className="toolbar-group">
