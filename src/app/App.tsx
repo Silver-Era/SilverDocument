@@ -27,6 +27,14 @@ const NAV_ITEMS: { id: NavSection; label: string; hint: string }[] = [
   { id: "settings", label: "设置", hint: "文档库信息与偏好" },
 ];
 
+// 导航栏图标字符
+const NAV_ICONS: Record<NavSection, string> = {
+  bookshelf: "书",
+  notes: "记",
+  search: "搜",
+  settings: "设",
+};
+
 // 编辑器常用快捷键说明
 const EDITOR_SHORTCUTS: { keys: string; action: string }[] = [
   { keys: "Ctrl + B", action: "加粗" },
@@ -131,12 +139,8 @@ function App() {
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div className="brand">
+        <div className="brand" title={`白银纪事 · ${libraryInfo.library.name}`}>
           <span className="brand-mark">白</span>
-          <div>
-            <div className="brand-title">白银纪事</div>
-            <div className="brand-subtitle">{libraryInfo.library.name}</div>
-          </div>
         </div>
 
         <nav className="nav" aria-label="主导航">
@@ -144,18 +148,18 @@ function App() {
             <button
               key={item.id}
               type="button"
+              title={item.hint}
               className={item.id === activeSection ? "nav-item nav-item-active" : "nav-item"}
               onClick={() => setActiveSection(item.id)}
             >
+              <span className="nav-icon" aria-hidden="true">{NAV_ICONS[item.id]}</span>
               <span className="nav-label">{item.label}</span>
-              <span className="nav-hint">{item.hint}</span>
             </button>
           ))}
         </nav>
 
-        <div className="core-status" data-status="connected">
+        <div className="core-status" data-status="connected" title="本地文档库已打开">
           <span className="status-dot" aria-hidden="true" />
-          <span>本地文档库已打开</span>
         </div>
       </aside>
 

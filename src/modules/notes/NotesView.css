@@ -8,10 +8,10 @@
 
 .notes-layout {
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
+  grid-template-columns: 236px minmax(0, 1fr);
   flex: 1;
   min-height: 0;
-  gap: 20px;
+  gap: 10px;
 }
 
 .notes-list-panel,
@@ -21,14 +21,20 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   box-shadow: var(--shadow-card);
-  padding: 18px;
+  padding: 10px;
   overflow: auto;
 }
 
 .notes-list-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
+}
+
+.note-editor-panel {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .notes-list {

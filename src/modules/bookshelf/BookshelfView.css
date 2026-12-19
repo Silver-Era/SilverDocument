@@ -8,10 +8,10 @@
 
 .bookshelf-layout {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
+  grid-template-columns: 208px minmax(0, 1fr);
   flex: 1;
   min-height: 0;
-  gap: 20px;
+  gap: 10px;
 }
 
 .book-tree-panel,
@@ -26,8 +26,8 @@
 .book-tree-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 18px;
+  gap: 7px;
+  padding: 10px 9px;
   overflow: hidden;
 }
 
@@ -39,20 +39,21 @@
 
 .panel-heading h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: 14px;
 }
 
 .create-row {
   display: flex;
-  gap: 8px;
+  gap: 6px;
 }
 
 .create-row input {
   flex: 1;
   min-width: 0;
-  padding: 8px 10px;
+  padding: 5px 7px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
+  font-size: 12px;
   outline: none;
 }
 
@@ -184,10 +185,22 @@
 
 .content-split {
   display: grid;
-  grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
+  grid-template-columns: 232px minmax(0, 1fr);
   flex: 1;
   min-height: 0;
-  gap: 16px;
+  gap: 10px;
+}
+
+.tree-creator {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--color-border);
+}
+
+.content-split-collapsed {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .content-tree-panel,
@@ -195,20 +208,20 @@
   min-height: 0;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  padding: 14px;
+  padding: 8px;
   overflow: auto;
 }
 
 .content-tree-panel {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  background: #fbfaf7;
+  gap: 7px;
+  background: #fafbfc;
 }
 
 .content-tree-panel h3 {
   margin: 0;
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .tree-context {
@@ -231,9 +244,10 @@
 .tree-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
+  gap: 4px;
+  padding: 4px 6px;
   border-radius: var(--radius-sm);
+  font-size: 13px;
   cursor: pointer;
   user-select: none;
 }
@@ -307,7 +321,40 @@
 }
 
 .node-detail-panel {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 12px 10px;
   background: #fff;
+  overflow: hidden;
+}
+
+.node-detail-panel > .empty-hint {
+  flex: 1;
+  height: auto;
+}
+
+.node-detail-panel > .directory-detail {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.node-detail-panel .document-detail {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  gap: 4px;
+}
+
+.node-detail-panel .document-detail > .document-editor {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+
+.node-detail-panel .document-detail > .detail-actions .button-secondary {
+  padding: 3px 8px;
+  font-size: 12px;
 }
 
 .directory-detail {
@@ -391,30 +438,55 @@
 .book-content-panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 20px 22px;
+  gap: 8px;
+  padding: 10px 12px;
   overflow: hidden;
+}
+
+.book-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.book-header-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
 }
 
 .book-header h2 {
   margin: 0;
-  font-size: 20px;
+  font-size: 17px;
+  white-space: nowrap;
 }
 
 .book-header p {
-  margin: 4px 0 0;
+  margin: 0;
   color: var(--color-muted);
-  font-size: 13px;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.book-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
 }
 
 .book-settings {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+  gap: 8px;
+  padding: 8px 10px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  background: #fbfaf7;
+  background: #fafbfc;
 }
 
 .book-settings .desc-input {
@@ -587,10 +659,84 @@
 
 @media (max-width: 1100px) {
   .bookshelf-layout {
-    grid-template-columns: 230px minmax(0, 1fr);
+    grid-template-columns: 188px minmax(0, 1fr);
+  }
+
+  .content-split {
+    grid-template-columns: 206px minmax(0, 1fr);
   }
 
   .book-split {
     grid-template-columns: 200px minmax(0, 1fr);
   }
+}
+
+/* 紧凑侧栏控件覆盖 */
+.book-tree-panel .button-secondary,
+.content-tree-panel .button-secondary {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.book-tree-panel .shelf-tabs {
+  gap: 4px;
+}
+
+.book-tree-panel .shelf-tab {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+.book-tree-panel .shelf-actions {
+  gap: 10px;
+}
+
+.book-tree-panel .text-button {
+  font-size: 11px;
+}
+
+.book-tree-panel .book-row {
+  padding: 5px 6px;
+  font-size: 13px;
+  gap: 4px;
+}
+
+.book-tree-panel .icon-button {
+  padding: 2px 4px;
+  font-size: 11px;
+}
+
+.book-tree-panel .book-group {
+  margin-bottom: 6px;
+}
+
+.content-tree-panel .tree-context {
+  font-size: 11px;
+}
+
+.content-tree-panel .tree-meta {
+  display: none;
+}
+
+.content-tree-panel .tree-description {
+  max-width: 66px;
+}
+
+.content-tree-panel .node-badge {
+  width: 16px;
+  height: 16px;
+  font-size: 9px;
+}
+
+.content-tree-panel .tree-toggle {
+  width: 14px;
+}
+
+.content-tree-panel .drag-handle {
+  font-size: 10px;
+}
+
+.content-tree-panel .create-row input {
+  padding: 4px 6px;
+  font-size: 11px;
 }

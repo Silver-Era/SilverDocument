@@ -220,6 +220,12 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
   // 目录/文档树拖拽状态
   const [dragging_node, set_dragging_node] = useState<NodeSelection | null>(null);
   const [node_drop, set_node_drop] = useState<NodeDrop | null>(null);
+  // 是否展开书籍信息编辑区
+  const [show_book_settings, set_show_book_settings] = useState(false);
+  // 是否展示目录与文档树面板
+  const [show_tree_panel, set_show_tree_panel] = useState(true);
+  // 是否展开新建目录/文档输入区
+  const [show_tree_creator, set_show_tree_creator] = useState(false);
 
   // 构建目录与文档混合树
   const tree = useMemo(() => build_book_tree(directories, documents), [directories, documents]);
@@ -961,96 +967,125 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
           {selected_book ? (
             <>
               <header className="book-header">
-                <div>
+                <div className="book-header-title">
                   <h2>{selected_book.name}</h2>
-                  <p>{selected_book.description || "书籍内可包含目录与文档，支持拖拽排序"}</p>
+                  <p>{selected_book.description || "目录与文档 · 可拖拽排序"}</p>
+                </div>
+                <div className="book-header-actions">
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => set_show_tree_panel((value) => !value)}
+                  >
+                    {show_tree_panel ? "收起目录" : "展开目录"}
+                  </button>
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => set_show_book_settings((value) => !value)}
+                  >
+                    {show_book_settings ? "收起信息" : "编辑信息"}
+                  </button>
                 </div>
               </header>
 
-              <div className="book-settings">
-                <div className="create-row">
-                  <input
-                    type="text"
-                    value={edit_book_name}
-                    onChange={(event) => set_edit_book_name(event.target.value)}
-                    placeholder="书籍名称"
-                    disabled={busy}
-                  />
-                  <input
-                    type="text"
-                    className="desc-input"
-                    value={edit_book_description}
-                    onChange={(event) => set_edit_book_description(event.target.value)}
-                    placeholder="书籍简介（可选）"
-                    disabled={busy}
-                  />
-                  <button
-                    type="button"
-                    className="button-secondary"
-                    onClick={handle_save_book_info}
-                    disabled={
-                      busy ||
-                      !edit_book_name.trim() ||
-                      (edit_book_name.trim() === selected_book.name &&
-                        edit_book_description.trim() === selected_book.description)
-                    }
-                  >
-                    保存信息
-                  </button>
+              {show_book_settings && (
+                <div className="book-settings">
+                  <div className="create-row">
+                    <input
+                      type="text"
+                      value={edit_book_name}
+                      onChange={(event) => set_edit_book_name(event.target.value)}
+                      placeholder="书籍名称"
+                      disabled={busy}
+                    />
+                    <input
+                      type="text"
+                      className="desc-input"
+                      value={edit_book_description}
+                      onChange={(event) => set_edit_book_description(event.target.value)}
+                      placeholder="书籍简介（可选）"
+                      disabled={busy}
+                    />
+                    <button
+                      type="button"
+                      className="button-secondary"
+                      onClick={handle_save_book_info}
+                      disabled={
+                        busy ||
+                        !edit_book_name.trim() ||
+                        (edit_book_name.trim() === selected_book.name &&
+                          edit_book_description.trim() === selected_book.description)
+                      }
+                    >
+                      保存信息
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
 
-              <div className="content-split">
+              <div className={`content-split${show_tree_panel ? "" : " content-split-collapsed"}`}>
+                {show_tree_panel && (
                 <aside className="content-tree-panel">
                   <div className="panel-heading">
-                    <h3>目录与文档</h3>
-                    <span className="muted-text">拖拽排序 / 移动</span>
-                  </div>
-                  <p className="tree-context">
-                    新建位置：<strong>{context_parent_name}</strong>
-                  </p>
-                  <div className="create-row">
-                    <input
-                      type="text"
-                      value={new_dir_name}
-                      onChange={(event) => set_new_dir_name(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter")
-                          void handle_create_directory();
-                      }}
-                      placeholder="新建目录名称"
-                      disabled={busy}
-                    />
+                    <h3 title="拖拽目录/文档可排序或移动">目录与文档</h3>
                     <button
                       type="button"
-                      className="button-secondary"
-                      onClick={handle_create_directory}
-                      disabled={busy || !new_dir_name.trim()}
+                      className="text-button"
+                      onClick={() => set_show_tree_creator((value) => !value)}
                     >
-                      新建目录
+                      {show_tree_creator ? "收起新建" : "＋ 新建"}
                     </button>
                   </div>
-                  <div className="create-row">
-                    <input
-                      type="text"
-                      value={new_doc_title}
-                      onChange={(event) => set_new_doc_title(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter")
-                          void handle_create_document();
-                      }}
-                      placeholder="新建文档标题"
-                      disabled={busy}
-                    />
-                    <button
-                      type="button"
-                      className="button-secondary"
-                      onClick={handle_create_document}
-                      disabled={busy}
-                    >
-                      新建文档
-                    </button>
-                  </div>
+                  {show_tree_creator && (
+                    <div className="tree-creator">
+                      <p className="tree-context">
+                        新建位置：<strong>{context_parent_name}</strong>
+                      </p>
+                      <div className="create-row">
+                        <input
+                          type="text"
+                          value={new_dir_name}
+                          onChange={(event) => set_new_dir_name(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter")
+                              void handle_create_directory();
+                          }}
+                          placeholder="新建目录名称"
+                          disabled={busy}
+                        />
+                        <button
+                          type="button"
+                          className="button-secondary"
+                          onClick={handle_create_directory}
+                          disabled={busy || !new_dir_name.trim()}
+                        >
+                          新建目录
+                        </button>
+                      </div>
+                      <div className="create-row">
+                        <input
+                          type="text"
+                          value={new_doc_title}
+                          onChange={(event) => set_new_doc_title(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter")
+                              void handle_create_document();
+                          }}
+                          placeholder="新建文档标题"
+                          disabled={busy}
+                        />
+                        <button
+                          type="button"
+                          className="button-secondary"
+                          onClick={handle_create_document}
+                          disabled={busy}
+                        >
+                          新建文档
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   <div className="content-tree">
                     {tree.length === 0 ? (
                       <p className="muted-text">这本书还没有目录或文档。</p>
@@ -1075,6 +1110,7 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
                     )}
                   </div>
                 </aside>
+                )}
 
                 <section className="node-detail-panel">
                   {selected_directory ? (
