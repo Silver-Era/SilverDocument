@@ -67,9 +67,10 @@ src-tauri/gen/schemas/
 imgui.ini
 .screenshots/
 
-# agent 本地配置
+# agent 本地配置与分享包
 .cyrene/
 .trae/
+.trae-html-share-packages/
 
 # 任务报告与项目导航归工作站管理，项目仓库不收录
 任务报告合集/
