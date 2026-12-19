@@ -48,12 +48,24 @@ cmake_install.cmake
 .vscode/
 .idea/
 
+# 前端依赖与构建产物
+node_modules/
+dist/
+dist-ssr/
+*.tsbuildinfo
+*.local
+
+# Rust / Tauri 构建产物
+src-tauri/target/
+src-tauri/gen/schemas/
+
 # 其他临时文件
 *.log
 *.tmp
 *.cache
 ~$*
 imgui.ini
+.screenshots/
 
 # agent 本地配置
 .cyrene/
