@@ -92,9 +92,10 @@
 }
 
 .book-inspector-book {
+  /* 正面/背面固定 3:4，书脊厚度 = 高度 / 5（1:5） */
   --book-w: 216px;
-  --book-h: 298px;
-  --book-d: 44px;
+  --book-h: 288px;
+  --book-d: 57.6px;
   position: relative;
   width: var(--book-w);
   height: var(--book-h);
@@ -308,8 +309,8 @@
 
   .book-inspector-book {
     --book-w: 176px;
-    --book-h: 244px;
-    --book-d: 36px;
+    --book-h: 234.67px;
+    --book-d: 46.93px;
   }
 
   .book-inspector-floor-shadow {

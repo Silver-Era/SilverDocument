@@ -24,3 +24,31 @@ pub fn asset_info(state: State<'_, AppState>, hash: String) -> Result<AssetMeta,
 pub fn asset_path(state: State<'_, AppState>, hash: String) -> Result<String, AppError> {
     state.with_session(|session| asset_service::asset_blob_path(session, &hash))
 }
+
+// 从 base64 图片数据导入附件（裁剪后的书封等）
+#[tauri::command(rename_all = "snake_case")]
+pub fn asset_import_data(
+    state: State<'_, AppState>,
+    data_base64: String,
+    original_name: String,
+    mime: Option<String>,
+    ext: Option<String>,
+) -> Result<AssetMeta, AppError> {
+    let resolved_mime = mime.unwrap_or_else(|| "application/octet-stream".to_string());
+    let resolved_ext = ext.unwrap_or_default();
+    state.with_session(|session| {
+        asset_service::import_asset_data(
+            session,
+            &data_base64,
+            &original_name,
+            &resolved_mime,
+            &resolved_ext,
+        )
+    })
+}
+
+// 读取本地图片为 data URL 供裁剪预览
+#[tauri::command(rename_all = "snake_case")]
+pub fn asset_local_data_url(path: String) -> Result<String, AppError> {
+    asset_service::local_image_data_url(&path)
+}

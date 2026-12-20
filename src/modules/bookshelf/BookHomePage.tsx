@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { asset_import } from "../../shared/ipc/asset";
+import { asset_import_data, asset_local_data_url } from "../../shared/ipc/asset";
 import { book_cover_set, book_update, type BookCoverSide } from "../../shared/ipc/book";
 import { parse_app_error } from "../../shared/ipc/error";
 import type { Book, BookStats, DirectoryRecord, DocumentSummary } from "../../shared/ipc/types";
 import { format_time } from "../../shared/utils/format";
 import { format_count } from "../../shared/utils/stats";
-import { is_image_asset } from "../editor/gallery_utils";
 import BookCover, { book_cover_hash, book_cover_side_label } from "./BookCover";
 import BookInspector from "./BookInspector";
+import CoverCropDialog, { type CroppedCoverPayload } from "./CoverCropDialog";
 import { build_book_tree, type BookTreeItem } from "./tree";
 import "./BookHomePage.css";
 
@@ -94,6 +94,12 @@ export default function BookHomePage({
   const [error, set_error] = useState<string | null>(null);
   // 是否打开 3D 书籍检视弹窗
   const [inspecting, set_inspecting] = useState(false);
+  // 待裁剪的书封任务（选择本地图片后先进入裁剪弹窗）
+  const [crop_task, set_crop_task] = useState<{
+    side: BookCoverSide;
+    file_name: string;
+    image_data_url: string;
+  } | null>(null);
 
   // 书籍树用于同步展示目录
   const tree = useMemo(() => build_book_tree(directories, documents), [directories, documents]);
@@ -108,6 +114,7 @@ export default function BookHomePage({
   useEffect(() => {
     set_editing(false);
     set_inspecting(false);
+    set_crop_task(null);
     set_error(null);
   }, [book.id]);
 
@@ -145,9 +152,9 @@ export default function BookHomePage({
     }
   }
 
-  // 选择本地图片并设置指定位置书封
+  // 选择本地图片并打开固定比例裁剪弹窗
   async function handle_pick_cover(side: BookCoverSide) {
-    if (busy)
+    if (busy || crop_task)
       return;
     set_busy(true);
     set_error(null);
@@ -161,19 +168,30 @@ export default function BookHomePage({
       const path = typeof selected === "string" ? selected : null;
       if (!path)
         return;
-      const assets = await asset_import([path]);
-      const asset = assets[0];
-      if (!asset || !is_image_asset(asset)) {
-        set_error("请选择图片文件作为书封（PNG / JPG / GIF / WebP 等）");
-        return;
-      }
-      const updated = await book_cover_set(book.id, side, asset.hash);
-      on_book_updated(updated);
+      // 读取图片为 data URL 供裁剪界面使用
+      const image_data_url = await asset_local_data_url(path);
+      const file_name = path.split(/[\\/]/).pop() || `${label}.png`;
+      set_crop_task({ side, file_name, image_data_url });
     } catch (err) {
       set_error(parse_app_error(err).message);
     } finally {
       set_busy(false);
     }
+  }
+
+  // 接收裁剪结果：导入裁剪后的书封图片并绑定到书籍
+  async function handle_confirm_cover_crop(payload: CroppedCoverPayload) {
+    const task = crop_task;
+    if (!task)
+      throw new Error("裁剪任务已失效，请重新选择图片");
+    const imported = await asset_import_data(
+      payload.base64,
+      payload.file_name,
+      payload.mime,
+      payload.ext,
+    );
+    const updated = await book_cover_set(book.id, task.side, imported.hash);
+    on_book_updated(updated);
   }
 
   // 移除指定位置自定义书封，恢复默认占位封面
@@ -346,6 +364,17 @@ export default function BookHomePage({
 
       {inspecting && (
         <BookInspector book={book} on_close={() => set_inspecting(false)} />
+      )}
+
+      {crop_task && (
+        <CoverCropDialog
+          book_name={book.name}
+          side={crop_task.side}
+          image_data_url={crop_task.image_data_url}
+          source_file_name={crop_task.file_name}
+          on_confirm={handle_confirm_cover_crop}
+          on_close={() => set_crop_task(null)}
+        />
       )}
     </div>
   );

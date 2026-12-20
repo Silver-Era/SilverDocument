@@ -2,9 +2,15 @@ use crate::domain::model::AssetMeta;
 use crate::infra::error::AppError;
 use crate::infra::id::new_id;
 use crate::services::library_service::LibrarySession;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+
+// 本地图片预览大小上限（字节）
+const MAX_PREVIEW_IMAGE_BYTES: u64 = 30 * 1024 * 1024;
+// 允许本地预览与裁剪的图片扩展名
+const PREVIEW_IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif"];
 
 // 流式读取分块大小
 const HASH_BUFFER_SIZE: usize = 64 * 1024;
@@ -46,6 +52,117 @@ pub fn import_asset(session: &mut LibrarySession, source_path: &str) -> Result<A
     ensure_blob_copied(source, &blob_path)?;
     session.index.upsert_asset(&meta)?;
     Ok(meta)
+}
+
+// 从字节数据导入附件（用于裁剪后的书封等生成内容，按内容哈希去重）
+pub fn import_asset_bytes(
+    session: &mut LibrarySession,
+    bytes: Vec<u8>,
+    original_name: &str,
+    mime: &str,
+    ext: &str,
+) -> Result<AssetMeta, AppError> {
+    // 空内容无法形成有效附件
+    if bytes.is_empty() {
+        return Err(AppError::Validation("导入内容为空，无法保存附件".to_string()));
+    }
+    let hash = blake3::hash(&bytes).to_hex().to_string();
+    let normalized_ext = sanitize_extension_value(ext);
+    // 文件名为空时生成回退名称
+    let normalized_name = if original_name.trim().is_empty() {
+        if normalized_ext.is_empty() {
+            "导入附件.bin".to_string()
+        } else {
+            format!("导入附件.{normalized_ext}")
+        }
+    } else {
+        original_name.trim().to_string()
+    };
+    let meta_path = session.store.paths().asset_meta_file(&hash)?;
+    let meta = if meta_path.exists() {
+        // 相同内容已入库时复用首次元数据
+        session.store.load_asset_meta(&hash)?
+    } else {
+        let meta = AssetMeta::new(&hash, bytes.len() as u64, mime, &normalized_name, &normalized_ext)?;
+        session.store.save_asset_meta(&meta)?;
+        meta
+    };
+    // 二进制缺失时原子写入
+    let blob_path = session.store.paths().asset_blob_file(&hash, &meta.ext)?;
+    if !blob_path.exists() {
+        let parent = blob_path.parent().ok_or_else(|| {
+            AppError::Validation(format!("附件路径非法：{}", blob_path.display()))
+        })?;
+        fs::create_dir_all(parent).map_err(|err| AppError::io(parent, err))?;
+        let temp_path = parent.join(format!(".{}.tmp", new_id()));
+        if let Err(err) = fs::write(&temp_path, &bytes) {
+            let _ = fs::remove_file(&temp_path);
+            return Err(AppError::io(&temp_path, err));
+        }
+        if let Err(err) = fs::rename(&temp_path, &blob_path) {
+            // 并发情况下目标可能已由其他来源写入
+            if blob_path.exists() {
+                let _ = fs::remove_file(&temp_path);
+            } else {
+                let _ = fs::remove_file(&temp_path);
+                return Err(AppError::io(blob_path, err));
+            }
+        }
+    }
+    session.index.upsert_asset(&meta)?;
+    Ok(meta)
+}
+
+// 从 base64 数据导入附件（支持带 data URL 前缀的输入）
+pub fn import_asset_data(
+    session: &mut LibrarySession,
+    data_base64: &str,
+    original_name: &str,
+    mime: &str,
+    ext: &str,
+) -> Result<AssetMeta, AppError> {
+    let trimmed = data_base64.trim();
+    // 去掉 data URL 前缀（data:image/png;base64,）
+    let payload = match trimmed.split_once(',') {
+        Some((prefix, data)) if prefix.starts_with("data:") => data,
+        _ => trimmed,
+    };
+    let bytes = STANDARD
+        .decode(payload)
+        .map_err(|err| AppError::Validation(format!("base64 数据解码失败：{err}")))?;
+    import_asset_bytes(session, bytes, original_name, mime, ext)
+}
+
+// 读取本地图片并返回 base64 data URL（供书封裁剪界面预览）
+pub fn local_image_data_url(path: &str) -> Result<String, AppError> {
+    let source = Path::new(path);
+    let metadata = fs::metadata(source).map_err(|err| AppError::io(source, err))?;
+    // 仅允许普通文件
+    if !metadata.is_file() {
+        return Err(AppError::Validation(format!(
+            "只能读取普通图片文件：{}",
+            source.display()
+        )));
+    }
+    let ext = sanitize_extension(source);
+    // 仅允许常见图片扩展名，避免将任意文件暴露给前端预览
+    if !PREVIEW_IMAGE_EXTENSIONS.contains(&ext.as_str()) {
+        return Err(AppError::Validation(format!(
+            "不支持的图片格式：{}（支持 PNG / JPG / GIF / WebP / BMP / SVG / AVIF）",
+            if ext.is_empty() { "未知格式" } else { ext.as_str() }
+        )));
+    }
+    // 限制图片大小，防止过大文件占用内存
+    if metadata.len() > MAX_PREVIEW_IMAGE_BYTES {
+        return Err(AppError::Validation("图片文件过大，最大支持 30MB".to_string()));
+    }
+    let bytes = fs::read(source).map_err(|err| AppError::io(source, err))?;
+    let mime = mime_guess::from_path(source)
+        .first_or_octet_stream()
+        .essence_str()
+        .to_string();
+    let encoded = STANDARD.encode(bytes);
+    Ok(format!("data:{mime};base64,{encoded}"))
 }
 
 // 批量导入本地文件
@@ -121,11 +238,17 @@ fn hash_file(path: &Path) -> Result<String, AppError> {
 // 提取并规范化扩展名，非法扩展名回落为空
 fn sanitize_extension(path: &Path) -> String {
     let raw = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
-    let valid = !raw.is_empty()
-        && raw.len() <= 16
-        && raw.chars().all(|ch| ch.is_ascii_alphanumeric());
+    sanitize_extension_value(raw)
+}
+
+// 规范化扩展名字符串，非法扩展名回落为空
+fn sanitize_extension_value(raw: &str) -> String {
+    let trimmed = raw.trim().trim_start_matches('.');
+    let valid = !trimmed.is_empty()
+        && trimmed.len() <= 16
+        && trimmed.chars().all(|ch| ch.is_ascii_alphanumeric());
     if valid {
-        raw.to_ascii_lowercase()
+        trimmed.to_ascii_lowercase()
     } else {
         String::new()
     }

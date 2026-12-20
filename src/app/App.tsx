@@ -12,6 +12,7 @@ import type { DefaultLibrary, LibraryInfo } from "../shared/ipc/types";
 import LibraryGate from "../modules/library/LibraryGate";
 import BookshelfView from "../modules/bookshelf/BookshelfView";
 import NotesView from "../modules/notes/NotesView";
+import StudySceneView, { type StudySceneSection } from "../modules/study/StudySceneView";
 import SearchView from "../modules/search/SearchView";
 import KeybindingsPanel from "../modules/settings/KeybindingsPanel";
 import LibraryStatsPanel from "../modules/settings/LibraryStatsPanel";
@@ -20,7 +21,7 @@ import type { SearchRecord } from "../shared/ipc/types";
 import "./App.css";
 
 // 全局导航分区
-type NavSection = "bookshelf" | "notes" | "search" | "settings";
+type NavSection = "study" | "bookshelf" | "notes" | "search" | "settings";
 
 // 跨视图跳转目标
 type JumpTarget =
@@ -31,6 +32,7 @@ type JumpTarget =
 
 // 导航项配置
 const NAV_ITEMS: { id: NavSection; label: string; hint: string }[] = [
+  { id: "study", label: "书房", hint: "以书房场景为底图的多样化交互界面" },
   { id: "bookshelf", label: "书架", hint: "多书架与书籍文档入口" },
   { id: "notes", label: "小记", hint: "独立于书架的随手记录" },
   { id: "search", label: "搜索", hint: "全文检索文档与小记" },
@@ -39,6 +41,7 @@ const NAV_ITEMS: { id: NavSection; label: string; hint: string }[] = [
 
 // 导航栏图标字符
 const NAV_ICONS: Record<NavSection, string> = {
+  study: "房",
   bookshelf: "书",
   notes: "记",
   search: "搜",
@@ -47,6 +50,7 @@ const NAV_ICONS: Record<NavSection, string> = {
 
 // 分区标题
 const SECTION_TITLES: Record<NavSection, { title: string; subtitle: string }> = {
+  study: { title: "书房", subtitle: "沉浸式书房场景 · 点击物件进入对应界面" },
   bookshelf: { title: "书架", subtitle: "总入口 · 多书架与独立书库" },
   notes: { title: "小记", subtitle: "独立于书架的随手记录" },
   search: { title: "搜索", subtitle: "检索书籍、文档与小记" },
@@ -223,13 +227,24 @@ function App() {
       </aside>
 
       <main className="workspace">
-        <header className="workspace-header">
-          <div>
-            <h1>{copy.title}</h1>
-            <p>{copy.subtitle}</p>
-          </div>
-        </header>
+        {activeSection !== "study" && (
+          <header className="workspace-header">
+            <div>
+              <h1>{copy.title}</h1>
+              <p>{copy.subtitle}</p>
+            </div>
+          </header>
+        )}
 
+        {activeSection === "study" && (
+          <StudySceneView
+            on_navigate={(section: StudySceneSection) => setActiveSection(section)}
+            on_open_book={(book_id) => {
+              set_jump_target({ kind: "book", book_id });
+              setActiveSection("bookshelf");
+            }}
+          />
+        )}
         {activeSection === "bookshelf" && (
           <BookshelfView
             focus={

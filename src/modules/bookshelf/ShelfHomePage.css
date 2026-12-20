@@ -222,8 +222,9 @@
 }
 
 .shelf-books-column .shelf-book-cover {
-  width: 62px;
-  height: 252px;
+  /* 书脊固定比例 1:5 */
+  width: 54px;
+  height: 270px;
   aspect-ratio: auto;
   border-radius: 2px 4px 4px 2px;
   box-shadow:

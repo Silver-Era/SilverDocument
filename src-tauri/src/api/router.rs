@@ -752,6 +752,30 @@ pub fn dispatch(
             },
             Err(err) => err,
         },
+        ("POST", ["assets", "import-data"]) => match body_object(body) {
+            Ok(map) => match (
+                required_str(&map, "data_base64"),
+                required_str(&map, "original_name"),
+                optional_str(&map, "mime"),
+                optional_str(&map, "ext"),
+            ) {
+                (Ok(data_base64), Ok(original_name), Ok(mime), Ok(ext)) => {
+                    let resolved_mime = mime.unwrap_or_else(|| "application/octet-stream".to_string());
+                    let resolved_ext = ext.unwrap_or_default();
+                    service_result(state.with_session(|session| {
+                        asset_service::import_asset_data(
+                            session,
+                            &data_base64,
+                            &original_name,
+                            &resolved_mime,
+                            &resolved_ext,
+                        )
+                    }))
+                }
+                (Err(err), _, _, _) | (_, Err(err), _, _) | (_, _, Err(err), _) | (_, _, _, Err(err)) => err,
+            },
+            Err(err) => err,
+        },
         ("GET", ["assets", hash]) => service_result(
             state.with_session(|session| asset_service::asset_info(session, hash)),
         ),

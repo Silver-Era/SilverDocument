@@ -115,6 +115,8 @@ pub fn run() {
             commands::note::note_save,
             commands::note::note_delete,
             commands::asset::asset_import,
+            commands::asset::asset_import_data,
+            commands::asset::asset_local_data_url,
             commands::asset::asset_info,
             commands::asset::asset_path,
             commands::search::search_query,

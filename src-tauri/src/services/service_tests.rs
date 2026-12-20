@@ -2068,3 +2068,75 @@ fn book_covers_set_clear_and_validate() {
     assert!(legacy.cover_back.is_none());
     assert!(legacy.cover_spine.is_none());
 }
+
+#[test]
+fn asset_import_bytes_and_local_image_preview() {
+    use base64::Engine as _;
+    let (dir, state) = temp_state();
+    create_library_in(dir.path(), &state);
+    let bytes = b"\x89PNG\r\n\x1a\nsilver-cover-crop-test-bytes".to_vec();
+    state
+        .with_session(|session| {
+            let meta = asset_service::import_asset_bytes(
+                session,
+                bytes.clone(),
+                "裁剪封面.png",
+                "image/png",
+                "png",
+            )?;
+            assert_eq!(meta.size, bytes.len() as u64);
+            assert_eq!(meta.hash, blake3::hash(&bytes).to_hex().to_string());
+            assert_eq!(meta.mime, "image/png");
+            // 相同内容再次导入按哈希去重
+            let duplicated = asset_service::import_asset_bytes(
+                session,
+                bytes.clone(),
+                "另一封面.png",
+                "image/png",
+                "png",
+            )?;
+            assert_eq!(duplicated.hash, meta.hash);
+            let (_, blob) = asset_service::asset_bytes(session, &meta.hash)?;
+            assert_eq!(blob, bytes);
+            // 支持带 data URL 前缀的 base64 导入
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            let data_url = format!("data:image/png;base64,{encoded}");
+            let from_data = asset_service::import_asset_data(
+                session,
+                &data_url,
+                "data-cover.png",
+                "image/png",
+                "png",
+            )?;
+            assert_eq!(from_data.hash, meta.hash);
+            // 非法数据与空字节拒绝
+            assert!(asset_service::import_asset_data(
+                session,
+                "@@@not-base64@@@",
+                "bad.png",
+                "image/png",
+                "png"
+            )
+            .is_err());
+            assert!(asset_service::import_asset_bytes(
+                session,
+                Vec::new(),
+                "empty.png",
+                "image/png",
+                "png"
+            )
+            .is_err());
+            Ok(())
+        })
+        .expect("字节导入附件测试失败");
+
+    // 本地图片预览返回 data URL，并拒绝非图片扩展名
+    let preview_path = dir.path().join("preview.png");
+    std::fs::write(&preview_path, &bytes).expect("写入预览测试图片失败");
+    let data_url = asset_service::local_image_data_url(&preview_path.to_string_lossy())
+        .expect("读取本地图片预览失败");
+    assert!(data_url.starts_with("data:image/png;base64,"));
+    let text_path = dir.path().join("note.txt");
+    std::fs::write(&text_path, b"plain text").expect("写入非图片测试文件失败");
+    assert!(asset_service::local_image_data_url(&text_path.to_string_lossy()).is_err());
+}

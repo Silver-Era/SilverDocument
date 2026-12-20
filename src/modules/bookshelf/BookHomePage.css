@@ -52,7 +52,8 @@
 }
 
 .book-home-cover-frame-spine {
-  width: calc(var(--cover-w) * 0.28);
+  /* 侧面书脊固定比例 1:5（宽度 = 高度 / 5） */
+  width: calc(var(--cover-h) / 5);
   height: var(--cover-h);
 }
 
