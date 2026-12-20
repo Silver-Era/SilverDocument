@@ -3,9 +3,9 @@ export type ShelfLayout = "grid" | "list" | "column";
 
 // 书架陈列方式元数据
 export const SHELF_LAYOUTS: { id: ShelfLayout; label: string; hint: string }[] = [
-  { id: "grid", label: "九宫格", hint: "封面卡片网格陈列" },
-  { id: "list", label: "列表式", hint: "纵向列表展示封面与介绍" },
-  { id: "column", label: "侧列式", hint: "单行横向侧列陈列，可左右滚动" },
+  { id: "grid", label: "九宫格", hint: "正面书封卡片网格陈列" },
+  { id: "list", label: "列表式", hint: "纵向列表展示正面书封与介绍" },
+  { id: "column", label: "侧列式", hint: "象证书架陈列，展示侧面书封（书脊），可左右滚动" },
 ];
 
 // 布局偏好本地存储键

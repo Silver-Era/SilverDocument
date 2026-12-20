@@ -130,10 +130,25 @@
   word-break: break-word;
 }
 
+.book-home-title-actions {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
 .book-home-title-row .button-secondary {
   flex-shrink: 0;
   padding: 4px 9px;
   font-size: 12px;
+}
+
+.book-home-inspect-hint {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.6;
 }
 
 .book-home-intro {

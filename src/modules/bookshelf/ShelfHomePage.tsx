@@ -11,7 +11,7 @@ interface ShelfHomePageProps {
   on_open_book: (book_id: string) => void;
 }
 
-// 书架首页：以九宫格 / 列表式 / 侧列式陈列当前书架的书籍封面与书名
+// 书架首页：九宫格/列表式展示正面书封，侧列式展示侧面书封（书脊）
 export default function ShelfHomePage({
   shelf,
   books,
@@ -62,32 +62,42 @@ export default function ShelfHomePage({
         </div>
       ) : (
         <div className={`shelf-books shelf-books-${layout}`}>
-          {books.map((book) => (
-            <button
-              key={book.id}
-              type="button"
-              className="shelf-book-card"
-              title={`打开《${book.name}》`}
-              onClick={() => on_open_book(book.id)}
-            >
-              <span className="shelf-book-cover">
-                <BookCover book={book} side="front" />
-              </span>
-              <span className="shelf-book-info">
-                <span className="shelf-book-name">{book.name}</span>
-                {layout === "list" && (
-                  <span className="shelf-book-desc">
-                    {book.description || "暂未填写书籍介绍"}
-                  </span>
-                )}
-                {layout === "list" && (
-                  <span className="shelf-book-meta">
-                    {book.cover_front ? "自定义封面" : "默认封面"}
-                  </span>
-                )}
-              </span>
-            </button>
-          ))}
+          {books.map((book) => {
+            // 侧列式象证书架上的书，展示侧面书封（书脊）
+            const is_spine_view = layout === "column";
+            return (
+              <button
+                key={book.id}
+                type="button"
+                className={`shelf-book-card${is_spine_view ? " shelf-book-card-spine" : ""}`}
+                data-cover-view={is_spine_view ? "spine" : "front"}
+                title={`打开《${book.name}》`}
+                onClick={() => on_open_book(book.id)}
+              >
+                <span className="shelf-book-cover">
+                  <BookCover book={book} side={is_spine_view ? "spine" : "front"} />
+                </span>
+                <span className="shelf-book-info">
+                  <span className="shelf-book-name">{book.name}</span>
+                  {layout === "list" && (
+                    <span className="shelf-book-desc">
+                      {book.description || "暂未填写书籍介绍"}
+                    </span>
+                  )}
+                  {layout === "list" && (
+                    <span className="shelf-book-meta">
+                      {book.cover_front ? "自定义封面" : "默认封面"}
+                    </span>
+                  )}
+                  {is_spine_view && (
+                    <span className="shelf-book-meta">
+                      {book.cover_spine ? "自定义书脊" : "默认书脊"}
+                    </span>
+                  )}
+                </span>
+              </button>
+            );
+          })}
         </div>
       )}
     </div>

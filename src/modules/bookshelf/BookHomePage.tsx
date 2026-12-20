@@ -8,6 +8,7 @@ import { format_time } from "../../shared/utils/format";
 import { format_count } from "../../shared/utils/stats";
 import { is_image_asset } from "../editor/gallery_utils";
 import BookCover, { book_cover_hash, book_cover_side_label } from "./BookCover";
+import BookInspector from "./BookInspector";
 import { build_book_tree, type BookTreeItem } from "./tree";
 import "./BookHomePage.css";
 
@@ -91,6 +92,8 @@ export default function BookHomePage({
   const [edit_intro, set_edit_intro] = useState(book.description);
   const [busy, set_busy] = useState(false);
   const [error, set_error] = useState<string | null>(null);
+  // 是否打开 3D 书籍检视弹窗
+  const [inspecting, set_inspecting] = useState(false);
 
   // 书籍树用于同步展示目录
   const tree = useMemo(() => build_book_tree(directories, documents), [directories, documents]);
@@ -104,6 +107,7 @@ export default function BookHomePage({
   // 切换书籍时退出编辑态
   useEffect(() => {
     set_editing(false);
+    set_inspecting(false);
     set_error(null);
   }, [book.id]);
 
@@ -242,9 +246,19 @@ export default function BookHomePage({
               <h2>{book.name}</h2>
             </div>
             {!editing && (
-              <button type="button" className="button-secondary" onClick={begin_edit}>
-                编辑书籍信息
-              </button>
+              <div className="book-home-title-actions">
+                <button
+                  type="button"
+                  className="button-secondary"
+                  title="打开 3D 书籍检视，拖拽翻转查看正面、书脊、背面等各个面"
+                  onClick={() => set_inspecting(true)}
+                >
+                  检视书籍
+                </button>
+                <button type="button" className="button-secondary" onClick={begin_edit}>
+                  编辑书籍信息
+                </button>
+              </div>
             )}
           </div>
 
@@ -295,6 +309,12 @@ export default function BookHomePage({
             </p>
           )}
 
+          {!editing && (
+            <p className="book-home-inspect-hint">
+              点击「检视书籍」可自由翻转书本，查看正面、书脊、背面、书口与顶部/底部书页。
+            </p>
+          )}
+
           <div className="book-home-meta">
             <span>
               {stats
@@ -323,6 +343,10 @@ export default function BookHomePage({
           </div>
         )}
       </section>
+
+      {inspecting && (
+        <BookInspector book={book} on_close={() => set_inspecting(false)} />
+      )}
     </div>
   );
 }
