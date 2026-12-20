@@ -227,6 +227,22 @@ pub fn dispatch(
         ("GET", ["library", "recent"]) => {
             service_result(library_service::recent_libraries(state))
         }
+        ("GET", ["library", "default"]) => {
+            service_result(library_service::default_library(state))
+        }
+        ("POST", ["library", "default"]) => match body_object(body) {
+            Ok(map) => match required_str(&map, "root") {
+                Ok(root) => service_result(library_service::set_default_library(state, &root)),
+                Err(err) => err,
+            },
+            Err(err) => err,
+        },
+        ("DELETE", ["library", "default"]) => service_result(
+            library_service::clear_default_library(state).map(|_| Value::Null),
+        ),
+        ("POST", ["library", "default", "open"]) => {
+            service_result(library_service::default_open_library(state))
+        }
         ("POST", ["library", "recent", "remove"]) => match body_object(body) {
             Ok(map) => match string_array(&map, "roots") {
                 Ok(roots) => {

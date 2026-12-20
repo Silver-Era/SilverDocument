@@ -256,8 +256,41 @@ button:disabled {
   background: var(--color-paper);
 }
 
+.recent-name-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .recent-name {
   font-weight: 600;
+}
+
+.recent-default-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.recent-set-default {
+  flex: 0 0 auto;
+  padding: 4px 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-accent);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.recent-set-default:hover:not(:disabled) {
+  border-color: var(--color-border);
+  background: var(--color-accent-soft);
 }
 
 .recent-path {

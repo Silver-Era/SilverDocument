@@ -3,21 +3,28 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { parse_app_error } from "../../shared/ipc/error";
 import {
   library_create,
+  library_default_clear,
+  library_default_get,
+  library_default_set,
   library_open,
   library_recent,
   library_recent_remove,
 } from "../../shared/ipc/library";
-import type { LibraryInfo, RecentEntry } from "../../shared/ipc/types";
+import type { DefaultLibrary, LibraryInfo, RecentEntry } from "../../shared/ipc/types";
 import "./LibraryGate.css";
 
 interface LibraryGateProps {
   onOpened: (info: LibraryInfo) => void;
+  // 启动自动打开默认文档库失败时的提示
+  notice?: string | null;
 }
 
 // 文档库入口：新建、打开与最近列表
-export default function LibraryGate({ onOpened }: LibraryGateProps) {
+export default function LibraryGate({ onOpened, notice }: LibraryGateProps) {
   // 最近打开的文档库
   const [recent, setRecent] = useState<RecentEntry[]>([]);
+  // 当前默认文档库配置
+  const [default_library, set_default_library] = useState<DefaultLibrary | null>(null);
   // 最近列表中已勾选待批量删除的根目录
   const [selected_roots, set_selected_roots] = useState<Set<string>>(new Set());
   // 新建文档库名称与目录
@@ -28,14 +35,59 @@ export default function LibraryGate({ onOpened }: LibraryGateProps) {
   // 操作进行中标记
   const [busy, setBusy] = useState(false);
   // 错误提示
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(notice ?? null);
 
   useEffect(() => {
-    // 读取最近打开的文档库
+    if (notice)
+      setError(notice);
+  }, [notice]);
+
+  useEffect(() => {
+    // 读取最近打开的文档库与默认文档库配置
     library_recent()
       .then(setRecent)
       .catch(() => setRecent([]));
+    library_default_get()
+      .then(set_default_library)
+      .catch(() => set_default_library(null));
   }, []);
+
+  // 重新读取默认文档库配置
+  async function refresh_default_library() {
+    try {
+      set_default_library(await library_default_get());
+    } catch {
+      set_default_library(null);
+    }
+  }
+
+  // 将最近记录设为默认文档库
+  async function handle_set_default(root: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const saved = await library_default_set(root);
+      set_default_library(saved);
+    } catch (err) {
+      setError(parse_app_error(err).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // 取消默认文档库
+  async function handle_clear_default() {
+    setBusy(true);
+    setError(null);
+    try {
+      await library_default_clear();
+      set_default_library(null);
+    } catch (err) {
+      setError(parse_app_error(err).message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   // 选择本地目录
   async function chooseDirectory(setter: (value: string) => void) {
@@ -116,6 +168,8 @@ export default function LibraryGate({ onOpened }: LibraryGateProps) {
         roots.forEach((root) => next.delete(root));
         return next;
       });
+      // 最近记录移除可能联动清除默认文档库，重新读取默认配置
+      await refresh_default_library();
     } catch (err) {
       setError(parse_app_error(err).message);
     } finally {
@@ -220,6 +274,17 @@ export default function LibraryGate({ onOpened }: LibraryGateProps) {
               <h3>最近打开</h3>
               {recent.length > 0 && (
                 <div className="recent-actions">
+                  {default_library && (
+                    <button
+                      type="button"
+                      className="text-button"
+                      title="取消默认文档库后，下次启动将显示入口页"
+                      onClick={() => void handle_clear_default()}
+                      disabled={busy}
+                    >
+                      取消默认
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="text-button"
@@ -277,9 +342,27 @@ export default function LibraryGate({ onOpened }: LibraryGateProps) {
                       onClick={() => handleOpen(entry.root)}
                       disabled={busy}
                     >
-                      <span className="recent-name">{entry.name}</span>
+                      <span className="recent-name-line">
+                        <span className="recent-name">{entry.name}</span>
+                        {default_library?.root === entry.root && (
+                          <span className="recent-default-badge" title="默认文档库，下次启动将自动打开">
+                            默认
+                          </span>
+                        )}
+                      </span>
                       <span className="recent-path">{entry.root}</span>
                     </button>
+                    {default_library?.root !== entry.root && (
+                      <button
+                        type="button"
+                        className="recent-set-default"
+                        title="设为默认文档库，下次启动自动打开"
+                        onClick={() => void handle_set_default(entry.root)}
+                        disabled={busy}
+                      >
+                        设为默认
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="recent-remove"

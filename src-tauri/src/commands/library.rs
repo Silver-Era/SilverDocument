@@ -1,5 +1,7 @@
 use crate::infra::error::AppError;
-use crate::services::library_service::{self, AppState, LibraryInfo, RecentEntry};
+use crate::services::library_service::{
+    self, AppState, DefaultLibrary, LibraryInfo, RecentEntry,
+};
 use tauri::State;
 
 // 创建文档库并设为当前会话
@@ -43,4 +45,31 @@ pub fn library_recent_remove(
     roots: Vec<String>,
 ) -> Result<Vec<RecentEntry>, AppError> {
     library_service::remove_recent_libraries(state.inner(), roots)
+}
+
+// 获取默认文档库配置
+#[tauri::command(rename_all = "snake_case")]
+pub fn library_default_get(state: State<'_, AppState>) -> Result<Option<DefaultLibrary>, AppError> {
+    library_service::default_library(state.inner())
+}
+
+// 设置默认文档库
+#[tauri::command(rename_all = "snake_case")]
+pub fn library_default_set(
+    state: State<'_, AppState>,
+    root: String,
+) -> Result<DefaultLibrary, AppError> {
+    library_service::set_default_library(state.inner(), &root)
+}
+
+// 清除默认文档库配置
+#[tauri::command(rename_all = "snake_case")]
+pub fn library_default_clear(state: State<'_, AppState>) -> Result<(), AppError> {
+    library_service::clear_default_library(state.inner())
+}
+
+// 自动打开默认文档库
+#[tauri::command(rename_all = "snake_case")]
+pub fn library_default_open(state: State<'_, AppState>) -> Result<Option<LibraryInfo>, AppError> {
+    library_service::default_open_library(state.inner())
 }

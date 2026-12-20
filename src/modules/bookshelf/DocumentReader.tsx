@@ -1,6 +1,7 @@
 import { createElement, useEffect, useRef, type ReactNode } from "react";
 import type { ProseMirrorDoc } from "../../shared/ipc/types";
 import { build_asset_url } from "../../shared/utils/asset";
+import { highlight_code } from "../../shared/utils/code_highlight";
 import { format_size } from "../../shared/utils/format";
 import GalleryDisplay from "../editor/gallery_display";
 import { normalize_gallery_images, normalize_gallery_layout } from "../editor/gallery_utils";
@@ -162,12 +163,23 @@ function render_block(node: AnyNode, key: string): ReactNode {
           {(node.content ?? []).map((child, index) => render_block(child, `${key}-q${index}`))}
         </blockquote>
       );
-    case "codeBlock":
+    case "codeBlock": {
+      const code = collect_text(node);
+      const language_attr = typeof node.attrs?.language === "string" ? node.attrs.language : "";
+      const highlighted = highlight_code(code, language_attr);
       return (
-        <pre key={key} className="reader-code">
-          <code>{collect_text(node)}</code>
-        </pre>
+        <div key={key} className="reader-code-block">
+          <div className="reader-code-head">
+            <span className="reader-code-language">
+              {highlighted.language_name || "纯文本"}
+            </span>
+          </div>
+          <pre className="reader-code">
+            <code dangerouslySetInnerHTML={{ __html: highlighted.html }} />
+          </pre>
+        </div>
       );
+    }
     case "horizontalRule":
       return <hr key={key} />;
     case "gallery": {

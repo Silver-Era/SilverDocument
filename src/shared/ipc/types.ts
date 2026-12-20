@@ -30,6 +30,13 @@ export interface RecentEntry {
   opened_at: string;
 }
 
+// 默认文档库配置（启动时自动打开）
+export interface DefaultLibrary {
+  root: string;
+  name: string;
+  updated_at: string;
+}
+
 // 书架元数据（书籍可归属某个书架或不上架）
 export interface Bookshelf {
   schema_version: number;

@@ -1917,3 +1917,92 @@ fn shortcut_words_crud_validation_and_persistence() {
         "not_found",
     );
 }
+
+#[test]
+fn default_library_tracks_last_opened_and_auto_opens() {
+    let (dir, state) = temp_state();
+    let first_root = dir.path().join("first");
+    let second_root = dir.path().join("second");
+    let first_text = first_root.to_string_lossy().into_owned();
+    let second_text = second_root.to_string_lossy().into_owned();
+
+    // 创建文档库自动写入默认文档库
+    library_service::create_library(&state, &first_text, "第一库").expect("创建第一库失败");
+    let first_default = library_service::default_library(&state)
+        .expect("读取默认库失败")
+        .expect("默认库应存在");
+    assert_eq!(first_default.root, first_text);
+    assert_eq!(first_default.name, "第一库");
+    assert!(state.default_library_file().exists());
+
+    // 之后打开/创建其他文档库自动更新默认文档库
+    library_service::close_library(&state).expect("关闭失败");
+    library_service::create_library(&state, &second_text, "第二库").expect("创建第二库失败");
+    let second_default = library_service::default_library(&state)
+        .expect("读取默认库失败")
+        .expect("默认库应存在");
+    assert_eq!(second_default.root, second_text);
+
+    // 手动设置默认文档库后，模拟重启自动打开默认库
+    library_service::close_library(&state).expect("关闭失败");
+    let selected = library_service::set_default_library(&state, &first_text)
+        .expect("设置默认库失败");
+    assert_eq!(selected.root, first_text);
+    let restarted = AppState::new(dir.path().join("config").join("recent_libraries.json"));
+    let auto_opened = library_service::default_open_library(&restarted)
+        .expect("自动打开默认库失败")
+        .expect("自动打开应返回文档库");
+    assert_eq!(auto_opened.root, first_text);
+    assert_eq!(auto_opened.library.name, "第一库");
+    // 已有会话时再次调用直接返回当前会话
+    let again = library_service::default_open_library(&restarted)
+        .expect("再次读取默认库失败")
+        .expect("当前会话应存在");
+    assert_eq!(again.root, first_text);
+
+    // 移除最近记录若包含默认文档库则同步清除默认标记
+    library_service::remove_recent_libraries(&restarted, vec![first_text.clone()])
+        .expect("移除最近记录失败");
+    assert!(library_service::default_library(&restarted)
+        .expect("读取默认库失败")
+        .is_none());
+    library_service::close_library(&restarted).expect("关闭失败");
+    assert!(library_service::default_open_library(&restarted)
+        .expect("无默认库时应正常返回")
+        .is_none());
+
+    // 显式清除默认文档库后持久记住禁用状态，不再回落最近记录
+    library_service::set_default_library(&restarted, &second_text).expect("设置默认库失败");
+    library_service::clear_default_library(&restarted).expect("清除默认库失败");
+    assert!(restarted.default_library_file().exists());
+    assert!(library_service::default_library(&restarted)
+        .expect("读取默认库失败")
+        .is_none());
+
+    // 兼容旧版本：仅有最近列表、没有默认库配置文件时自动回落最近打开的首项
+    let legacy_dir = dir.path().join("legacy");
+    let legacy_root = legacy_dir.join("library");
+    let legacy_text = legacy_root.to_string_lossy().into_owned();
+    let legacy_state = AppState::new(legacy_dir.join("config").join("recent_libraries.json"));
+    library_service::create_library(&legacy_state, &legacy_text, "旧版最近库")
+        .expect("创建旧版兼容库失败");
+    library_service::close_library(&legacy_state).expect("关闭旧版兼容库失败");
+    fs::remove_file(legacy_state.default_library_file()).expect("移除默认配置文件失败");
+    let fallback = library_service::default_library(&legacy_state)
+        .expect("读取旧版回落默认库失败")
+        .expect("旧版最近记录应回落为默认库");
+    assert_eq!(fallback.root, legacy_text);
+    assert_eq!(fallback.name, "旧版最近库");
+    let legacy_opened = library_service::default_open_library(&legacy_state)
+        .expect("自动打开旧版回落默认库失败")
+        .expect("旧版回落默认库应可打开");
+    assert_eq!(legacy_opened.root, legacy_text);
+    library_service::close_library(&legacy_state).expect("关闭旧版兼容库失败");
+
+    // 默认文档库目录失效时自动打开返回错误（供前端回退入口页）
+    library_service::set_default_library(&restarted, &second_text).expect("设置默认库失败");
+    library_service::close_library(&restarted).expect("关闭失败");
+    fs::remove_dir_all(&second_root).expect("删除第二库目录失败");
+    let reopened = library_service::default_open_library(&restarted);
+    assert!(reopened.is_err(), "目录失效时自动打开应返回错误");
+}

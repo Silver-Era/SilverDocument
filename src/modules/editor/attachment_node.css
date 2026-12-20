@@ -13,7 +13,14 @@
   box-shadow: 0 0 0 2px var(--color-accent-soft);
 }
 
+.attachment-node-resizing .attachment-card {
+  border-color: var(--color-accent);
+  border-style: dashed;
+  box-shadow: 0 0 0 2px var(--color-accent-soft);
+}
+
 .attachment-card {
+  position: relative;
   display: inline-flex;
   flex-direction: column;
   width: 100%;
@@ -35,6 +42,20 @@
   font-size: 11px;
   line-height: 1.5;
   user-select: none;
+}
+
+.attachment-drag-handle {
+  flex-shrink: 0;
+  color: var(--color-muted);
+  font-size: 10px;
+  letter-spacing: -2px;
+  line-height: 1.5;
+  cursor: grab;
+  user-select: none;
+}
+
+.attachment-drag-handle:active {
+  cursor: grabbing;
 }
 
 .attachment-badge {
@@ -176,4 +197,46 @@
   font-size: 10px;
   line-height: 1.4;
   word-break: break-all;
+}
+
+/* 缩放时实时占用尺寸浮层 */
+.attachment-size-badge {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 3;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(24, 32, 42, 0.82);
+  color: #fff;
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 2px 8px rgba(15, 22, 30, 0.24);
+}
+
+/* 右下角拉拽缩放手柄 */
+.attachment-resize-handle {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  z-index: 4;
+  width: 16px;
+  height: 16px;
+  border-bottom-right-radius: var(--radius-sm);
+  background:
+    linear-gradient(135deg, transparent 46%, var(--color-accent) 46%, var(--color-accent) 54%, transparent 54%),
+    linear-gradient(135deg, transparent 66%, var(--color-accent) 66%, var(--color-accent) 74%, transparent 74%);
+  opacity: 0.72;
+  cursor: nwse-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.attachment-resize-handle:hover,
+.attachment-node-resizing .attachment-resize-handle {
+  opacity: 1;
 }

@@ -27,6 +27,14 @@ pub struct RecentEntry {
     pub opened_at: String,
 }
 
+// 默认文档库（启动时自动打开的文档库）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DefaultLibrary {
+    pub root: String,
+    pub name: String,
+    pub updated_at: String,
+}
+
 // 已打开的文档库会话
 pub struct LibrarySession {
     pub root: PathBuf,
@@ -136,6 +144,15 @@ impl AppState {
             .unwrap_or_else(|| PathBuf::from("keybindings.json"))
     }
 
+    // 获取默认文档库配置文件路径（与最近记录同目录）
+    pub fn default_library_file(&self) -> PathBuf {
+        self.inner
+            .recent_file
+            .parent()
+            .map(|parent| parent.join("default_library.json"))
+            .unwrap_or_else(|| PathBuf::from("default_library.json"))
+    }
+
     // 在当前会话上执行操作，未打开文档库时返回冲突错误
     pub fn with_session<T>(
         &self,
@@ -192,6 +209,8 @@ pub fn create_library(state: &AppState, root: &str, name: &str) -> Result<Librar
     let session = LibrarySession::create(&root_path, name)?;
     let info = session.info();
     remember_recent(state.recent_file(), &info)?;
+    // 新建文档库自动成为默认文档库
+    remember_default_library(state, &info)?;
     state.replace_session(session)
 }
 
@@ -201,6 +220,8 @@ pub fn open_library(state: &AppState, root: &str) -> Result<LibraryInfo, AppErro
     let session = LibrarySession::open(&root_path)?;
     let info = session.info();
     remember_recent(state.recent_file(), &info)?;
+    // 最近打开的文档库自动成为默认文档库
+    remember_default_library(state, &info)?;
     state.replace_session(session)
 }
 
@@ -229,7 +250,71 @@ pub fn remove_recent_libraries(
     // 过滤掉待移除的根目录记录
     entries.retain(|entry| !roots.iter().any(|root| root == &entry.root));
     write_json_atomic(path, &entries)?;
+    // 被移除的最近记录若为默认文档库，则同步清除默认标记
+    if let Some(default) = default_library(state)? {
+        if roots.iter().any(|root| root == &default.root) {
+            clear_default_library(state)?;
+        }
+    }
     Ok(entries)
+}
+
+// 读取默认文档库配置（配置文件缺失时回落最近打开列表首项，兼容旧版本数据）
+pub fn default_library(state: &AppState) -> Result<Option<DefaultLibrary>, AppError> {
+    let path = state.default_library_file();
+    if path.exists() {
+        // 文件内容为 null 表示用户显式取消了默认文档库
+        let stored: Option<DefaultLibrary> = read_json(&path)?;
+        return Ok(stored);
+    }
+    let recent = read_recent(state.recent_file())?;
+    Ok(recent.into_iter().next().map(|entry| DefaultLibrary {
+        root: entry.root,
+        name: entry.name,
+        updated_at: entry.opened_at,
+    }))
+}
+
+// 设置默认文档库（校验文档库存在并读取名称）
+pub fn set_default_library(state: &AppState, root: &str) -> Result<DefaultLibrary, AppError> {
+    let root_path = normalize_root(root)?;
+    let store = FileStore::new(&root_path);
+    let library = store.open_library()?;
+    let entry = DefaultLibrary {
+        root: root_path.to_string_lossy().into_owned(),
+        name: library.name,
+        updated_at: now_iso8601(),
+    };
+    write_json_atomic(&state.default_library_file(), &entry)?;
+    Ok(entry)
+}
+
+// 清除默认文档库配置（写入 null 以持久记住用户显式禁用，避免回落最近记录）
+pub fn clear_default_library(state: &AppState) -> Result<(), AppError> {
+    let path = state.default_library_file();
+    let disabled: Option<DefaultLibrary> = None;
+    write_json_atomic(&path, &disabled)
+}
+
+// 自动打开默认文档库（无默认配置返回 None；已有会话直接返回当前会话）
+pub fn default_open_library(state: &AppState) -> Result<Option<LibraryInfo>, AppError> {
+    if let Some(info) = state.current_info()? {
+        return Ok(Some(info));
+    }
+    let Some(default) = default_library(state)? else {
+        return Ok(None);
+    };
+    open_library(state, &default.root).map(Some)
+}
+
+// 记录默认文档库（由最近打开/创建操作自动调用）
+fn remember_default_library(state: &AppState, info: &LibraryInfo) -> Result<(), AppError> {
+    let entry = DefaultLibrary {
+        root: info.root.clone(),
+        name: info.library.name.clone(),
+        updated_at: now_iso8601(),
+    };
+    write_json_atomic(&state.default_library_file(), &entry)
 }
 
 // 获取文档库独占锁（进程退出或会话关闭时自动释放）

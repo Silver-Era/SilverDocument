@@ -1,7 +1,14 @@
 import { useEffect, useState } from "react";
 import { parse_app_error } from "../shared/ipc/error";
-import { library_close, library_current } from "../shared/ipc/library";
-import type { LibraryInfo } from "../shared/ipc/types";
+import {
+  library_close,
+  library_current,
+  library_default_clear,
+  library_default_get,
+  library_default_open,
+  library_default_set,
+} from "../shared/ipc/library";
+import type { DefaultLibrary, LibraryInfo } from "../shared/ipc/types";
 import LibraryGate from "../modules/library/LibraryGate";
 import BookshelfView from "../modules/bookshelf/BookshelfView";
 import NotesView from "../modules/notes/NotesView";
@@ -49,8 +56,14 @@ const SECTION_TITLES: Record<NavSection, { title: string; subtitle: string }> = 
 function App() {
   // 是否仍在读取初始状态
   const [booting, setBooting] = useState(true);
+  // 启动阶段提示文案
+  const [boot_text, set_boot_text] = useState("正在启动白银纪事…");
   // 当前打开的文档库
   const [libraryInfo, setLibraryInfo] = useState<LibraryInfo | null>(null);
+  // 启动自动打开默认文档库失败时的提示
+  const [startup_notice, set_startup_notice] = useState<string | null>(null);
+  // 默认文档库配置
+  const [default_library, set_default_library] = useState<DefaultLibrary | null>(null);
   // 当前导航分区
   const [activeSection, setActiveSection] = useState<NavSection>("bookshelf");
   // 设置页操作错误
@@ -78,29 +91,62 @@ function App() {
   useEffect(() => {
     // 标记组件是否仍挂载
     let cancelled = false;
-    library_current()
-      .then((info) => {
+    async function boot() {
+      try {
+        let info = await library_current();
+        // 当前无会话时尝试自动打开上次使用的默认文档库
+        if (!info) {
+          if (!cancelled)
+            set_boot_text("正在打开默认文档库…");
+          try {
+            info = await library_default_open();
+          } catch (err) {
+            if (!cancelled)
+              set_startup_notice(`自动打开默认文档库失败：${parse_app_error(err).message}`);
+            info = null;
+          }
+        }
         if (!cancelled)
           setLibraryInfo(info);
-      })
-      .catch(() => {
+      } catch {
         if (!cancelled)
           setLibraryInfo(null);
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled)
           setBooting(false);
-      });
+      }
+    }
+    void boot();
     return () => {
       cancelled = true;
     };
   }, []);
+
+  // 读取默认文档库配置（打开设置页或切换文档库时刷新）
+  useEffect(() => {
+    if (!libraryInfo || activeSection !== "settings")
+      return;
+    let cancelled = false;
+    library_default_get()
+      .then((entry) => {
+        if (!cancelled)
+          set_default_library(entry);
+      })
+      .catch(() => {
+        if (!cancelled)
+          set_default_library(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [libraryInfo?.root, activeSection]);
 
   // 创建或打开文档库后的回调
   function handleOpened(info: LibraryInfo) {
     setLibraryInfo(info);
     setActiveSection("bookshelf");
     setSettingsError(null);
+    set_startup_notice(null);
   }
 
   // 关闭当前文档库回到入口页
@@ -114,11 +160,37 @@ function App() {
     }
   }
 
+  // 将当前文档库设为默认文档库
+  async function handleSetDefaultLibrary() {
+    if (!libraryInfo)
+      return;
+    try {
+      const saved = await library_default_set(libraryInfo.root);
+      set_default_library(saved);
+      setSettingsError(null);
+    } catch (error) {
+      setSettingsError(parse_app_error(error).message);
+    }
+  }
+
+  // 取消默认文档库（下次启动回到入口页）
+  async function handleClearDefaultLibrary() {
+    if (!window.confirm("取消默认文档库后，下次启动将显示文档库入口页。确定取消？"))
+      return;
+    try {
+      await library_default_clear();
+      set_default_library(null);
+      setSettingsError(null);
+    } catch (error) {
+      setSettingsError(parse_app_error(error).message);
+    }
+  }
+
   if (booting)
-    return <div className="boot-screen">正在启动白银纪事…</div>;
+    return <div className="boot-screen">{boot_text}</div>;
 
   if (!libraryInfo)
-    return <LibraryGate onOpened={handleOpened} />;
+    return <LibraryGate onOpened={handleOpened} notice={startup_notice} />;
 
   // 当前分区文案
   const copy = SECTION_TITLES[activeSection];
@@ -196,6 +268,54 @@ function App() {
                 <dd>{libraryInfo.library.schema_version}</dd>
               </dl>
               {settingsError && <p className="error-text">{settingsError}</p>}
+              <div className="default-library-block">
+                <h3>默认文档库</h3>
+                <p className="muted-text">
+                  每次打开或创建文档库会自动设为默认，下次启动时自动打开；取消默认后启动将显示入口页。
+                </p>
+                {default_library ? (
+                  <>
+                    <p className="default-library-status">
+                      <span className="default-library-badge">
+                        {default_library.root === libraryInfo.root ? "当前默认" : "默认"}
+                      </span>
+                      <strong>{default_library.name}</strong>
+                      <span className="mono">{default_library.root}</span>
+                    </p>
+                    <div className="default-library-actions">
+                      {default_library.root !== libraryInfo.root && (
+                        <button
+                          type="button"
+                          className="button-secondary"
+                          onClick={() => void handleSetDefaultLibrary()}
+                        >
+                          将当前文档库设为默认
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="button-secondary"
+                        onClick={() => void handleClearDefaultLibrary()}
+                      >
+                        取消默认文档库
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="default-library-status">当前未设置默认文档库。</p>
+                    <div className="default-library-actions">
+                      <button
+                        type="button"
+                        className="button-secondary"
+                        onClick={() => void handleSetDefaultLibrary()}
+                      >
+                        将当前文档库设为默认
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
               <button type="button" className="button-secondary" onClick={handleCloseLibrary}>
                 关闭当前文档库
               </button>

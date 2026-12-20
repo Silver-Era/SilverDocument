@@ -222,3 +222,53 @@
   color: #a54545;
   font-size: 13px;
 }
+
+.default-library-block {
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-paper);
+}
+
+.default-library-block h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.default-library-block .muted-text {
+  margin-bottom: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.default-library-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0 0 8px;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.default-library-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.default-library-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.default-library-actions .button-secondary {
+  padding: 4px 9px;
+  font-size: 12px;
+}
