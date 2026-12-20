@@ -1,0 +1,93 @@
+.startup-interface-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 760px;
+}
+
+.startup-interface-panel h2 {
+  margin: 0;
+}
+
+.startup-interface-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.startup-interface-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.startup-interface-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 11px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-paper);
+  color: var(--color-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.startup-interface-option:hover {
+  border-color: var(--color-accent);
+}
+
+.startup-interface-option-active {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  box-shadow: 0 0 0 2px rgba(61, 107, 154, 0.08);
+}
+
+.startup-interface-radio {
+  position: relative;
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  border: 1.5px solid var(--color-border-strong, #b9b2a6);
+  border-radius: 50%;
+  background: #fff;
+}
+
+.startup-interface-option-active .startup-interface-radio {
+  border-color: var(--color-accent);
+}
+
+.startup-interface-option-active .startup-interface-radio::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--color-accent);
+}
+
+.startup-interface-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.startup-interface-copy strong {
+  font-size: 13px;
+}
+
+.startup-interface-copy span {
+  color: var(--color-muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.startup-interface-current {
+  margin: 0;
+  color: var(--color-accent);
+  font-size: 12px;
+  font-weight: 600;
+}

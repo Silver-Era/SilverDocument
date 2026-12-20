@@ -17,10 +17,8 @@ import NewBookPage from "../modules/study/NewBookPage";
 import StandaloneShell from "../modules/study/StandaloneShell";
 import StudySceneView from "../modules/study/StudySceneView";
 import SearchView from "../modules/search/SearchView";
-import EditorPreferencesPanel from "../modules/settings/EditorPreferencesPanel";
-import KeybindingsPanel from "../modules/settings/KeybindingsPanel";
-import LibraryStatsPanel from "../modules/settings/LibraryStatsPanel";
-import ShortcutWordsPanel from "../modules/settings/ShortcutWordsPanel";
+import SettingsView from "../modules/settings/SettingsView";
+import { load_startup_interface } from "../modules/settings/startup_preferences";
 import type { SearchRecord } from "../shared/ipc/types";
 import "./App.css";
 
@@ -74,8 +72,10 @@ function App() {
   const [startup_notice, set_startup_notice] = useState<string | null>(null);
   // 默认文档库配置
   const [default_library, set_default_library] = useState<DefaultLibrary | null>(null);
-  // 当前导航分区
-  const [activeSection, setActiveSection] = useState<NavSection>("bookshelf");
+  // 当前导航分区：按进入界面偏好初始化（经典书架 / 独立书房）
+  const [activeSection, setActiveSection] = useState<NavSection>(() =>
+    load_startup_interface() === "study" ? "study" : "bookshelf",
+  );
   // 是否处于由书房进入的独立功能界面（无侧边栏）
   const [standalone, set_standalone] = useState(false);
   // 独立界面是否处于新建书籍页
@@ -163,7 +163,8 @@ function App() {
   // 创建或打开文档库后的回调
   function handleOpened(info: LibraryInfo) {
     setLibraryInfo(info);
-    setActiveSection("bookshelf");
+    // 打开文档库后按进入界面偏好加载对应界面
+    setActiveSection(load_startup_interface() === "study" ? "study" : "bookshelf");
     set_standalone(false);
     set_new_book_mode(false);
     set_standalone_shelf_id(null);
@@ -276,79 +277,16 @@ function App() {
   // 当前分区文案
   const copy = SECTION_TITLES[activeSection];
 
-  // 设置页内容（经典设置与书房独立设置共用）
+  // 设置页内容（按类别分页，经典设置与书房独立设置共用）
   const settings_content = (
-    <section className="settings-panel">
-      <div className="panel-card">
-        <h2>当前文档库</h2>
-        <dl className="info-list">
-          <dt>名称</dt>
-          <dd>{libraryInfo.library.name}</dd>
-          <dt>本地路径</dt>
-          <dd className="mono">{libraryInfo.root}</dd>
-          <dt>文档库 ID</dt>
-          <dd className="mono">{libraryInfo.library.id}</dd>
-          <dt>数据结构版本</dt>
-          <dd>{libraryInfo.library.schema_version}</dd>
-        </dl>
-        {settingsError && <p className="error-text">{settingsError}</p>}
-        <div className="default-library-block">
-          <h3>默认文档库</h3>
-          <p className="muted-text">
-            每次打开或创建文档库会自动设为默认，下次启动时自动打开；取消默认后启动将显示入口页。
-          </p>
-          {default_library ? (
-            <>
-              <p className="default-library-status">
-                <span className="default-library-badge">
-                  {default_library.root === libraryInfo.root ? "当前默认" : "默认"}
-                </span>
-                <strong>{default_library.name}</strong>
-                <span className="mono">{default_library.root}</span>
-              </p>
-              <div className="default-library-actions">
-                {default_library.root !== libraryInfo.root && (
-                  <button
-                    type="button"
-                    className="button-secondary"
-                    onClick={() => void handleSetDefaultLibrary()}
-                  >
-                    将当前文档库设为默认
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="button-secondary"
-                  onClick={() => void handleClearDefaultLibrary()}
-                >
-                  取消默认文档库
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <p className="default-library-status">当前未设置默认文档库。</p>
-              <div className="default-library-actions">
-                <button
-                  type="button"
-                  className="button-secondary"
-                  onClick={() => void handleSetDefaultLibrary()}
-                >
-                  将当前文档库设为默认
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-        <button type="button" className="button-secondary" onClick={handleCloseLibrary}>
-          关闭当前文档库
-        </button>
-      </div>
-      <EditorPreferencesPanel />
-      <LibraryStatsPanel />
-      <KeybindingsPanel />
-      <ShortcutWordsPanel />
-    </section>
+    <SettingsView
+      library_info={libraryInfo}
+      default_library={default_library}
+      settings_error={settingsError}
+      on_set_default={handleSetDefaultLibrary}
+      on_clear_default={handleClearDefaultLibrary}
+      on_close_library={handleCloseLibrary}
+    />
   );
 
   // 书房独立区域：全屏场景，不与经典功能共享侧边栏
