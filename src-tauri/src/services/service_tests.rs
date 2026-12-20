@@ -2006,3 +2006,65 @@ fn default_library_tracks_last_opened_and_auto_opens() {
     let reopened = library_service::default_open_library(&restarted);
     assert!(reopened.is_err(), "目录失效时自动打开应返回错误");
 }
+
+#[test]
+fn book_covers_set_clear_and_validate() {
+    let (dir, state) = temp_state();
+    create_library_in(dir.path(), &state);
+    let hash_front = "a".repeat(64);
+    let hash_back = "b".repeat(64);
+    let hash_spine = "c".repeat(64);
+    state
+        .with_session(|session| {
+            let book = book_service::create_book(session, "书封测试书")?;
+            assert!(book.cover_front.is_none() && book.cover_back.is_none() && book.cover_spine.is_none());
+            // 设置正面、背面、侧面书封
+            let front = book_service::set_book_cover(session, &book.id, "front", Some(hash_front.clone()))?;
+            assert_eq!(front.cover_front.as_deref(), Some(hash_front.as_str()));
+            let back = book_service::set_book_cover(session, &book.id, "back", Some(hash_back.clone()))?;
+            assert_eq!(back.cover_back.as_deref(), Some(hash_back.as_str()));
+            let spine = book_service::set_book_cover(session, &book.id, "spine", Some(hash_spine.clone()))?;
+            assert_eq!(spine.cover_spine.as_deref(), Some(hash_spine.as_str()));
+            // 重新加载持久化结果
+            let loaded = session.store.load_book(&book.id)?;
+            assert_eq!(loaded.cover_front.as_deref(), Some(hash_front.as_str()));
+            assert_eq!(loaded.cover_back.as_deref(), Some(hash_back.as_str()));
+            assert_eq!(loaded.cover_spine.as_deref(), Some(hash_spine.as_str()));
+            // 空白字符串与 None 均可清除书封
+            let cleared = book_service::set_book_cover(session, &book.id, "back", Some("   ".to_string()))?;
+            assert!(cleared.cover_back.is_none());
+            let cleared_spine = book_service::set_book_cover(session, &book.id, "spine", None)?;
+            assert!(cleared_spine.cover_spine.is_none());
+            assert_eq!(cleared_spine.cover_front.as_deref(), Some(hash_front.as_str()));
+            // 未知位置与非法哈希应拒绝
+            let bad_side = book_service::set_book_cover(session, &book.id, "top", None);
+            assert!(bad_side.is_err());
+            let bad_hash = book_service::set_book_cover(session, &book.id, "front", Some("xyz".to_string()));
+            assert!(bad_hash.is_err());
+            // 多行书籍介绍复用 description 字段
+            let info = book_service::update_book(
+                session,
+                &book.id,
+                Some("新书名".to_string()),
+                Some("第一行介绍\n第二行介绍".to_string()),
+            )?;
+            assert_eq!(info.description, "第一行介绍\n第二行介绍");
+            Ok(())
+        })
+        .expect("书封测试失败");
+
+    // 旧版书籍 JSON 缺少书封字段时应兼容读取为 None
+    let legacy: Book = serde_json::from_value(json!({
+        "schema_version": 1,
+        "id": "legacy-book-id",
+        "name": "旧版书籍",
+        "sort_order": 0,
+        "description": "旧简介",
+        "created_at": "2026-12-20T08:00:00",
+        "updated_at": "2026-12-20T08:00:00"
+    }))
+    .expect("旧版书籍 JSON 应可反序列化");
+    assert!(legacy.cover_front.is_none());
+    assert!(legacy.cover_back.is_none());
+    assert!(legacy.cover_spine.is_none());
+}

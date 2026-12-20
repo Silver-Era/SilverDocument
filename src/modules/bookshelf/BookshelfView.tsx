@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type DragEvent } from "react";
-import { book_create, book_delete, book_list, book_move, book_shelve, book_update } from "../../shared/ipc/book";
+import { book_create, book_delete, book_list, book_move, book_shelve } from "../../shared/ipc/book";
 import {
   shelf_create,
   shelf_delete,
@@ -38,10 +38,17 @@ import type {
 import { format_time } from "../../shared/utils/format";
 import { format_count } from "../../shared/utils/stats";
 import DocumentEditor from "../editor/DocumentEditor";
+import BookHomePage from "./BookHomePage";
 import BookmarkPanel from "./BookmarkPanel";
 import DocumentBookmarks from "./DocumentBookmarks";
 import FileChainPanel from "./FileChainPanel";
 import ReadingWindow from "./ReadingWindow";
+import ShelfHomePage from "./ShelfHomePage";
+import {
+  load_shelf_layout,
+  save_shelf_layout,
+  type ShelfLayout,
+} from "./shelf_layout";
 import {
   build_book_tree,
   find_ancestor_directory_ids,
@@ -88,6 +95,8 @@ interface NodeItemProps {
   // 各文档与目录字数统计映射（目录含子目录与文档累计）
   document_words: Record<string, number>;
   directory_words: Record<string, number>;
+  // 在指定目录下快捷新建文档
+  on_create_document_in_directory: (directory_id: string) => void;
 }
 
 // 递归渲染目录/文档树节点
@@ -105,6 +114,7 @@ function NodeItem({
   on_toggle_expanded,
   document_words,
   directory_words,
+  on_create_document_in_directory,
 }: NodeItemProps) {
   // 目录展开状态：优先读取记忆，未记忆时仅根级默认展开
   const expanded = is_directory_expanded(expanded_map, item.id, depth);
@@ -152,6 +162,18 @@ function NodeItem({
               {format_count(directory_words[item.id])} 字
             </span>
           )}
+          <button
+            type="button"
+            className="tree-add-doc"
+            title="在此目录新建文档"
+            onClick={(event) => {
+              event.stopPropagation();
+              on_create_document_in_directory(item.id);
+            }}
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            ＋文档
+          </button>
         </div>
         {expanded && item.children.length > 0 && (
           <div className="tree-children">
@@ -171,6 +193,7 @@ function NodeItem({
                 on_toggle_expanded={on_toggle_expanded}
                 document_words={document_words}
                 directory_words={directory_words}
+                on_create_document_in_directory={on_create_document_in_directory}
               />
             ))}
           </div>
@@ -266,9 +289,6 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
   const [new_book_name, set_new_book_name] = useState("");
   const [new_dir_name, set_new_dir_name] = useState("");
   const [new_doc_title, set_new_doc_title] = useState("");
-  // 书籍信息编辑
-  const [edit_book_name, set_edit_book_name] = useState("");
-  const [edit_book_description, set_edit_book_description] = useState("");
   // 目录信息编辑
   const [dir_name, set_dir_name] = useState("");
   const [dir_description, set_dir_description] = useState("");
@@ -281,8 +301,12 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
   // 目录/文档树拖拽状态
   const [dragging_node, set_dragging_node] = useState<NodeSelection | null>(null);
   const [node_drop, set_node_drop] = useState<NodeDrop | null>(null);
-  // 是否展开书籍信息编辑区
-  const [show_book_settings, set_show_book_settings] = useState(false);
+  // 右侧内容页：书架首页 / 书籍页（默认书架首页）
+  const [content_page, set_content_page] = useState<"shelf" | "book">("shelf");
+  // 书架首页陈列方式（持久化到本地存储）
+  const [shelf_layout, set_shelf_layout] = useState<ShelfLayout>(() =>
+    load_shelf_layout(window.localStorage),
+  );
   // 是否展示目录与文档树面板
   const [show_tree_panel, set_show_tree_panel] = useState(true);
   // 是否展开新建目录/文档输入区
@@ -451,6 +475,11 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
     set_selected_node(pending);
     set_loaded_document(null);
     set_doc_error(null);
+    // 切换书籍时先清空旧书籍内容，避免短暂显示上一本书的目录
+    set_directories([]);
+    set_documents([]);
+    set_bookmarks([]);
+    set_file_chain(null);
     // 切换书籍时恢复该书的目录折叠记忆
     set_expanded_map(
       selected_book_id ? load_expanded_map(window.localStorage, selected_book_id) : {},
@@ -486,14 +515,6 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
       cancelled = true;
     };
   }, [selected_book_id]);
-
-  // 选中书籍变化时同步编辑草稿
-  useEffect(() => {
-    if (selected_book) {
-      set_edit_book_name(selected_book.name);
-      set_edit_book_description(selected_book.description);
-    }
-  }, [selected_book?.id, selected_book?.name, selected_book?.description]);
 
   // 选中目录变化时同步编辑草稿
   useEffect(() => {
@@ -568,6 +589,7 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
       : focus.document_id
         ? { kind: "document", id: focus.document_id }
         : null;
+    set_content_page("book");
     if (selected_book_id === focus.book_id) {
       set_selected_node(target_node);
       void refresh_book_content(focus.book_id);
@@ -578,15 +600,42 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
     on_focus_consumed?.();
   }, [focus]);
 
-  // 选择书籍
+  // 点击书架：自动跳转到该书架首页并展示书籍封面
+  function handle_select_shelf(shelf_id: string) {
+    set_error(null);
+    set_selected_shelf_id(shelf_id);
+    set_content_page("shelf");
+    set_selected_book_id(null);
+    set_selected_node(null);
+    set_pending_node(null);
+    set_loaded_document(null);
+    set_show_tree_creator(false);
+  }
+
+  // 选择书籍：进入书籍首页（再次点击当前书籍返回书籍首页）
   function handle_select_book(id: string) {
     set_error(null);
+    set_content_page("book");
     if (id === selected_book_id) {
       set_selected_node(null);
+      set_loaded_document(null);
       return;
     }
     set_pending_node(null);
     set_selected_book_id(id);
+  }
+
+  // 书籍信息更新后同步本地状态
+  function handle_book_updated(updated: Book) {
+    set_books((previous) =>
+      previous.map((book) => (book.id === updated.id ? updated : book)),
+    );
+  }
+
+  // 切换书架首页陈列方式并持久化
+  function handle_change_shelf_layout(layout: ShelfLayout) {
+    set_shelf_layout(layout);
+    save_shelf_layout(layout, window.localStorage);
   }
 
   // 新建书籍
@@ -603,25 +652,7 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
       await load_books();
       set_pending_node(null);
       set_selected_book_id(created.id);
-    } catch (err) {
-      set_error(parse_app_error(err).message);
-    } finally {
-      set_busy(false);
-    }
-  }
-
-  // 保存书籍名称与简介
-  async function handle_save_book_info() {
-    if (!selected_book)
-      return;
-    const name = edit_book_name.trim();
-    if (!name)
-      return;
-    set_busy(true);
-    set_error(null);
-    try {
-      await book_update(selected_book.id, name, edit_book_description);
-      await load_books();
+      set_content_page("book");
     } catch (err) {
       set_error(parse_app_error(err).message);
     } finally {
@@ -645,6 +676,7 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
         set_file_chain(null);
         set_reading_open(false);
         set_selected_node(null);
+        set_content_page("shelf");
       }
       await load_books();
     } catch (err) {
@@ -666,6 +698,10 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
       set_new_shelf_name("");
       await load_shelves();
       set_selected_shelf_id(created.id);
+      set_content_page("shelf");
+      set_selected_book_id(null);
+      set_selected_node(null);
+      set_pending_node(null);
     } catch (err) {
       set_error(parse_app_error(err).message);
     } finally {
@@ -774,6 +810,26 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
       );
       set_new_doc_title("");
       await refresh_book_content(selected_book_id);
+      set_selected_node({ kind: "document", id: created.id });
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  // 在指定目录下快捷新建文档并直接进入编辑
+  async function handle_create_document_in_directory(directory_id: string) {
+    if (!selected_book_id)
+      return;
+    set_busy(true);
+    set_error(null);
+    try {
+      const created = await document_create(selected_book_id, directory_id, "未命名文档");
+      await refresh_book_content(selected_book_id);
+      // 展开目标目录并选中新建文档进入编辑器
+      handle_toggle_expanded(directory_id, true);
+      set_content_page("book");
       set_selected_node({ kind: "document", id: created.id });
     } catch (err) {
       set_error(parse_app_error(err).message);
@@ -1062,8 +1118,8 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
                   key={shelf.id}
                   type="button"
                   className={`shelf-tab${shelf.id === selected_shelf_id ? " shelf-tab-active" : ""}`}
-                  title="双击重命名书架"
-                  onClick={() => set_selected_shelf_id(shelf.id)}
+                  title="点击进入书架首页，双击重命名书架"
+                  onClick={() => handle_select_shelf(shelf.id)}
                   onDoubleClick={() => begin_rename_shelf(shelf)}
                 >
                   {shelf.name}
@@ -1198,13 +1254,21 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
         </aside>
 
         <div className="book-content-panel">
-          {selected_book ? (
+          {content_page === "shelf" ? (
+            <ShelfHomePage
+              shelf={selected_shelf}
+              books={shelved_books}
+              layout={shelf_layout}
+              on_layout_change={handle_change_shelf_layout}
+              on_open_book={handle_select_book}
+            />
+          ) : selected_book ? (
             <>
               <header className="book-header">
                 <div className="book-header-title">
                   <h2>{selected_book.name}</h2>
                   <p>
-                    {selected_book.description || "目录与文档 · 可拖拽排序"}
+                    {selected_book.description.split("\n")[0] || "目录与文档 · 可拖拽排序"}
                     {active_book_stats && (
                       <span
                         className="book-stats-summary"
@@ -1218,6 +1282,18 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
                   </p>
                 </div>
                 <div className="book-header-actions">
+                  {selected_node && (
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => {
+                        set_selected_node(null);
+                        set_loaded_document(null);
+                      }}
+                    >
+                      书籍首页
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="text-button"
@@ -1225,50 +1301,8 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
                   >
                     {show_tree_panel ? "收起目录" : "展开目录"}
                   </button>
-                  <button
-                    type="button"
-                    className="text-button"
-                    onClick={() => set_show_book_settings((value) => !value)}
-                  >
-                    {show_book_settings ? "收起信息" : "编辑信息"}
-                  </button>
                 </div>
               </header>
-
-              {show_book_settings && (
-                <div className="book-settings">
-                  <div className="create-row">
-                    <input
-                      type="text"
-                      value={edit_book_name}
-                      onChange={(event) => set_edit_book_name(event.target.value)}
-                      placeholder="书籍名称"
-                      disabled={busy}
-                    />
-                    <input
-                      type="text"
-                      className="desc-input"
-                      value={edit_book_description}
-                      onChange={(event) => set_edit_book_description(event.target.value)}
-                      placeholder="书籍简介（可选）"
-                      disabled={busy}
-                    />
-                    <button
-                      type="button"
-                      className="button-secondary"
-                      onClick={handle_save_book_info}
-                      disabled={
-                        busy ||
-                        !edit_book_name.trim() ||
-                        (edit_book_name.trim() === selected_book.name &&
-                          edit_book_description.trim() === selected_book.description)
-                      }
-                    >
-                      保存信息
-                    </button>
-                  </div>
-                </div>
-              )}
 
               <div className={`content-split${show_tree_panel ? "" : " content-split-collapsed"}`}>
                 {show_tree_panel && (
@@ -1401,6 +1435,9 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
                           on_toggle_expanded={handle_toggle_expanded}
                           document_words={document_words}
                           directory_words={directory_words}
+                          on_create_document_in_directory={(directory_id) =>
+                            void handle_create_document_in_directory(directory_id)
+                          }
                         />
                       ))
                     )}
@@ -1520,10 +1557,14 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
                       </div>
                     )
                   ) : (
-                    <div className="empty-hint">
-                      <h3>选择目录或文档</h3>
-                      <p>在上方新建目录或文档，或拖拽节点调整顺序与归属。</p>
-                    </div>
+                    <BookHomePage
+                      book={selected_book}
+                      directories={directories}
+                      documents={documents}
+                      stats={active_book_stats}
+                      on_book_updated={handle_book_updated}
+                      on_open_node={set_selected_node}
+                    />
                   )}
                 </section>
               </div>
@@ -1531,7 +1572,7 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
           ) : (
             <div className="empty-hint">
               <h3>从左侧选择一本书籍</h3>
-              <p>书架中的书籍平级存放，可拖拽调整顺序；书籍内支持目录与文档混合层级。</p>
+              <p>点击左侧书架标签进入书架首页，或点击书籍进入书籍首页与目录。</p>
             </div>
           )}
         </div>

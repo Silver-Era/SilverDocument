@@ -55,6 +55,9 @@ export interface Book {
   shelf_id: string | null;
   sort_order: number;
   description: string;
+  cover_front: string | null;
+  cover_back: string | null;
+  cover_spine: string | null;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;

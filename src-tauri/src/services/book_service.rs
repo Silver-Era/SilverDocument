@@ -1,5 +1,5 @@
 use crate::domain::model::Book;
-use crate::domain::validation::normalize_required_name;
+use crate::domain::validation::{normalize_required_name, validate_hash};
 use crate::infra::error::AppError;
 use crate::infra::time::now_iso8601;
 use crate::services::library_service::LibrarySession;
@@ -47,6 +47,39 @@ pub fn update_book(
     // 更新简介
     if let Some(new_description) = description {
         book.description = new_description.trim().to_string();
+    }
+    book.updated_at = now_iso8601();
+    session.store.save_book(&book)?;
+    session.index.upsert_book(&book)?;
+    Ok(book)
+}
+
+// 设置或清除书籍指定位置的自定义书封（正面 front / 背面 back / 侧面 spine）
+pub fn set_book_cover(
+    session: &mut LibrarySession,
+    id: &str,
+    side: &str,
+    hash: Option<String>,
+) -> Result<Book, AppError> {
+    let mut book = session.store.load_book(id)?;
+    // 空白哈希视为清除书封，非空哈希校验格式
+    let normalized = match hash {
+        Some(value) if !value.trim().is_empty() => {
+            let normalized = value.trim().to_string();
+            validate_hash(&normalized)?;
+            Some(normalized)
+        }
+        _ => None,
+    };
+    match side {
+        "front" => book.cover_front = normalized,
+        "back" => book.cover_back = normalized,
+        "spine" => book.cover_spine = normalized,
+        _ => {
+            return Err(AppError::Validation(format!(
+                "未知的书封位置：{side}（仅支持 front / back / spine）"
+            )))
+        }
     }
     book.updated_at = now_iso8601();
     session.store.save_book(&book)?;

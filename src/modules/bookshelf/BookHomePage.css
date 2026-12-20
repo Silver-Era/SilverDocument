@@ -1,0 +1,295 @@
+.node-detail-panel > .book-home {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.book-home {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 4px 8px 0;
+}
+
+.book-home-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 20px;
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background:
+    radial-gradient(circle at 8% 0%, rgba(61, 107, 154, 0.08), transparent 42%),
+    #fbfaf7;
+}
+
+.book-home-cover-trio {
+  --cover-w: clamp(132px, 17vw, 190px);
+  --cover-h: calc(var(--cover-w) * 4 / 3);
+  display: flex;
+  flex-shrink: 0;
+  align-items: flex-end;
+  gap: 9px;
+}
+
+.book-home-cover-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.book-home-cover-frame {
+  position: relative;
+  filter: drop-shadow(0 6px 10px rgba(25, 40, 58, 0.14));
+}
+
+.book-home-cover-frame-front,
+.book-home-cover-frame-back {
+  width: var(--cover-w);
+  height: var(--cover-h);
+}
+
+.book-home-cover-frame-spine {
+  width: calc(var(--cover-w) * 0.28);
+  height: var(--cover-h);
+}
+
+.book-home-cover-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 6px;
+  max-width: calc(var(--cover-w) + 20px);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.book-home-cover-slot[data-cover-slot="spine"] .book-home-cover-bar {
+  max-width: 108px;
+}
+
+.book-home-cover-label {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  color: var(--color-ink-soft);
+  font-weight: 600;
+}
+
+.book-home-cover-state {
+  color: var(--color-muted);
+  font-size: 9px;
+  font-weight: 400;
+}
+
+.book-home-cover-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.book-home-cover-actions .text-button {
+  font-size: 10px;
+}
+
+.book-home-info {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 220px;
+}
+
+.book-home-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.book-home-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.book-home-kicker {
+  color: var(--color-accent);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+}
+
+.book-home-title-row h2 {
+  margin: 0;
+  font-size: 21px;
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.book-home-title-row .button-secondary {
+  flex-shrink: 0;
+  padding: 4px 9px;
+  font-size: 12px;
+}
+
+.book-home-intro {
+  margin: 0;
+  color: var(--color-ink-soft);
+  font-size: 13px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.book-home-intro-empty {
+  color: var(--color-muted);
+  font-style: italic;
+}
+
+.book-home-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.book-home-edit-form .form-field {
+  gap: 4px;
+  font-size: 12px;
+}
+
+.book-home-edit-form .form-field input,
+.book-home-edit-form .form-field textarea {
+  padding: 6px 8px;
+  font-size: 13px;
+}
+
+.book-home-edit-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.book-home-edit-actions .button-primary,
+.book-home-edit-actions .button-secondary {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.book-home-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px dashed var(--color-border);
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
+.book-home-toc {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: #fff;
+}
+
+.book-home-toc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.book-home-toc-head h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.book-home-toc-empty {
+  margin: 4px 0 2px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.book-home-toc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.book-toc-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-ink);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.book-toc-row:hover {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.book-toc-badge {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.book-toc-badge-directory {
+  background: #e7edf3;
+  color: var(--color-accent);
+}
+
+.book-toc-badge-document {
+  background: #f4ecd9;
+  color: #9a7428;
+}
+
+.book-toc-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.book-toc-desc {
+  max-width: 170px;
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.book-toc-open {
+  flex-shrink: 0;
+  color: var(--color-muted);
+  font-size: 10px;
+  opacity: 0;
+}
+
+.book-toc-row:hover .book-toc-open {
+  opacity: 1;
+  color: var(--color-accent);
+}

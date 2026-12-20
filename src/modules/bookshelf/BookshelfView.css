@@ -378,6 +378,25 @@
   white-space: nowrap;
 }
 
+.tree-add-doc {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tree-add-doc:hover {
+  border-color: var(--color-accent);
+  background: #fff;
+  color: var(--color-accent);
+}
+
 .book-stats-summary {
   color: var(--color-accent);
 }

@@ -70,6 +70,7 @@ pub fn run() {
             commands::book::book_list,
             commands::book::book_create,
             commands::book::book_update,
+            commands::book::book_cover_set,
             commands::book::book_move,
             commands::book::book_shelve,
             commands::book::book_delete,

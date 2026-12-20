@@ -76,6 +76,13 @@ pub struct Book {
     pub shelf_id: Option<String>,
     pub sort_order: i64,
     pub description: String,
+    // 自定义书封哈希：正面、背面、侧面（书脊），空表示使用默认占位书封
+    #[serde(default)]
+    pub cover_front: Option<String>,
+    #[serde(default)]
+    pub cover_back: Option<String>,
+    #[serde(default)]
+    pub cover_spine: Option<String>,
     pub created_at: String,
     pub updated_at: String,
     #[serde(default)]
@@ -106,6 +113,9 @@ impl Book {
             shelf_id,
             sort_order,
             description: String::new(),
+            cover_front: None,
+            cover_back: None,
+            cover_spine: None,
             created_at: now.clone(),
             updated_at: now,
             deleted_at: None,

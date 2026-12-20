@@ -41,6 +41,17 @@ pub fn book_update(
     state.with_session(|session| book_service::update_book(session, &id, name, description))
 }
 
+// 设置或清除书籍指定位置的自定义书封
+#[tauri::command(rename_all = "snake_case")]
+pub fn book_cover_set(
+    state: State<'_, AppState>,
+    id: String,
+    side: String,
+    hash: Option<String>,
+) -> Result<Book, AppError> {
+    state.with_session(|session| book_service::set_book_cover(session, &id, &side, hash))
+}
+
 // 调整书籍顺序：插入到目标索引位置
 #[tauri::command(rename_all = "snake_case")]
 pub fn book_move(state: State<'_, AppState>, id: String, index: usize) -> Result<Vec<Book>, AppError> {

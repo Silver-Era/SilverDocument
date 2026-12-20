@@ -1,0 +1,170 @@
+.book-cover {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 3px 7px 7px 3px;
+  background: #263d56;
+  overflow: hidden;
+  box-shadow:
+    0 5px 12px rgba(24, 38, 56, 0.22),
+    0 1px 2px rgba(24, 38, 56, 0.18),
+    inset 4px 0 0 rgba(255, 255, 255, 0.07);
+  user-select: none;
+}
+
+.book-cover-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.book-cover-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  color: #f4efe2;
+  overflow: hidden;
+}
+
+.book-cover-fallback-front {
+  justify-content: center;
+  gap: 8px;
+  padding: 14% 12%;
+  background:
+    radial-gradient(circle at 82% 16%, rgba(244, 224, 168, 0.22), transparent 36%),
+    linear-gradient(150deg, #2c4d6b 0%, #213a54 52%, #182c42 100%);
+}
+
+.book-cover-fallback-front::before {
+  content: "";
+  position: absolute;
+  inset: 6%;
+  border: 1px solid rgba(244, 224, 168, 0.32);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.book-cover-front-kicker {
+  position: relative;
+  color: rgba(244, 224, 168, 0.84);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+}
+
+.book-cover-title {
+  position: relative;
+  display: -webkit-box;
+  overflow: hidden;
+  color: #fbf6ea;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.32;
+  text-shadow: 0 1px 2px rgba(10, 20, 32, 0.35);
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  word-break: break-word;
+}
+
+.book-cover-front-line {
+  position: relative;
+  width: 28px;
+  height: 2px;
+  margin-top: 2px;
+  background: #d8bb77;
+  border-radius: 2px;
+}
+
+.book-cover-subtitle {
+  position: relative;
+  color: rgba(232, 238, 246, 0.62);
+  font-size: 8px;
+  letter-spacing: 0.2em;
+}
+
+.book-cover-fallback-back {
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14% 12%;
+  background:
+    linear-gradient(160deg, #223b54 0%, #1c3147 60%, #17293c 100%);
+}
+
+.book-cover-back-mark {
+  color: rgba(244, 224, 168, 0.82);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+
+.book-cover-back-intro {
+  display: -webkit-box;
+  flex: 1;
+  overflow: hidden;
+  color: rgba(239, 243, 248, 0.78);
+  font-size: 10px;
+  line-height: 1.65;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  word-break: break-word;
+}
+
+.book-cover-back-line {
+  width: 32px;
+  height: 1px;
+  background: rgba(244, 224, 168, 0.45);
+}
+
+.book-cover-fallback-spine {
+  align-items: center;
+  justify-content: space-between;
+  padding: 10% 14%;
+  background: linear-gradient(90deg, #172a3e 0%, #31516e 45%, #1d354d 100%);
+}
+
+.book-cover-spine-title {
+  max-height: 72%;
+  overflow: hidden;
+  color: #f8f1df;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  writing-mode: vertical-rl;
+}
+
+.book-cover-spine-mark {
+  color: rgba(244, 224, 168, 0.72);
+  font-size: 8px;
+  letter-spacing: 0.16em;
+  writing-mode: vertical-rl;
+}
+
+/* 书架小尺寸封面适配 */
+.shelf-book-cover .book-cover-title {
+  font-size: 13px;
+}
+
+.shelf-book-cover .book-cover-front-kicker,
+.shelf-book-cover .book-cover-subtitle {
+  display: none;
+}
+
+.shelf-book-cover .book-cover-fallback-front {
+  padding: 12% 10%;
+  gap: 6px;
+}
+
+.shelf-book-cover .book-cover-fallback-back {
+  padding: 12% 10%;
+}
+
+.shelf-book-cover .book-cover-back-intro {
+  font-size: 9px;
+  -webkit-line-clamp: 4;
+}

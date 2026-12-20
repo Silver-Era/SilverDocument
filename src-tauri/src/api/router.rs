@@ -333,6 +333,15 @@ pub fn dispatch(
             },
             Err(err) => err,
         },
+        ("PUT" | "POST", ["books", id, "cover"]) => match body_object(body) {
+            Ok(map) => match (required_str(&map, "side"), optional_str(&map, "hash")) {
+                (Ok(side), Ok(hash)) => service_result(state.with_session(|session| {
+                    book_service::set_book_cover(session, id, &side, hash)
+                })),
+                (Err(err), _) | (_, Err(err)) => err,
+            },
+            Err(err) => err,
+        },
         ("DELETE", ["books", id]) => service_result(
             state.with_session(|session| book_service::delete_book(session, id))
                 .map(|_| Value::Null),
