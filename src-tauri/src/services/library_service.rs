@@ -127,6 +127,15 @@ impl AppState {
             .unwrap_or_else(|| PathBuf::from("shortcut_words.json"))
     }
 
+    // 获取应用级快捷键配置文件路径（与最近记录同目录）
+    pub fn keybindings_file(&self) -> PathBuf {
+        self.inner
+            .recent_file
+            .parent()
+            .map(|parent| parent.join("keybindings.json"))
+            .unwrap_or_else(|| PathBuf::from("keybindings.json"))
+    }
+
     // 在当前会话上执行操作，未打开文档库时返回冲突错误
     pub fn with_session<T>(
         &self,

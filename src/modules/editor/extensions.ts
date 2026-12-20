@@ -2,12 +2,15 @@ import StarterKit from "@tiptap/starter-kit";
 import Highlight from "@tiptap/extension-highlight";
 import Placeholder from "@tiptap/extension-placeholder";
 import { Attachment } from "./attachment_node";
+import { CollapsibleCodeBlock } from "./code_block_node";
 import { EncryptedText } from "./encrypted_node";
+import { Gallery } from "./gallery_node";
 
-// 编辑器扩展集合：基础排版、下划线、删除线、高亮、占位提示、附件节点与加密文本节点等
+// 编辑器扩展集合：基础排版、高亮、占位提示、可折叠代码块、附件节点、加密文本与图集节点
 export const EDITOR_EXTENSIONS = [
   StarterKit.configure({
     heading: { levels: [1, 2, 3] },
+    codeBlock: false,
     link: {
       openOnClick: false,
       autolink: true,
@@ -19,6 +22,8 @@ export const EDITOR_EXTENSIONS = [
     placeholder: "开始书写…",
     emptyEditorClass: "is-editor-empty",
   }),
+  CollapsibleCodeBlock,
   Attachment,
   EncryptedText,
+  Gallery,
 ];

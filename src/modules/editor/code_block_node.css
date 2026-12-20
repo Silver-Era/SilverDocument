@@ -1,0 +1,108 @@
+.code-block-node {
+  position: relative;
+  margin: 0.8em 0;
+  border-radius: var(--radius-md);
+  background: #222830;
+  color: #e8edf3;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.code-block-node.ProseMirror-selectednode {
+  outline: 2px solid #9db4cf;
+  outline-offset: 1px;
+}
+
+.code-block-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: #2b323c;
+  color: #b9c4d0;
+  font-size: 11px;
+  line-height: 1.6;
+  user-select: none;
+}
+
+.code-block-drag-handle {
+  flex-shrink: 0;
+  color: #8d9aaa;
+  font-size: 12px;
+  letter-spacing: -2px;
+  cursor: grab;
+}
+
+.code-block-drag-handle:active {
+  cursor: grabbing;
+}
+
+.code-block-toggle,
+.code-block-delete {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+  background: transparent;
+  color: #c4ced9;
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.code-block-toggle:hover,
+.code-block-delete:hover {
+  border-color: #9db4cf;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.code-block-delete:hover {
+  border-color: #d9a3a3;
+  color: #ffd6d6;
+}
+
+.code-block-title {
+  flex-shrink: 0;
+  color: #9db4cf;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.code-block-meta {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: #8d9aaa;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.code-block-node-collapsed .code-block-header {
+  border-bottom-color: transparent;
+}
+
+.rich-editor-content .code-block-node .code-block-pre {
+  margin: 0;
+  padding: 11px 14px;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.rich-editor-content .code-block-node .code-block-content {
+  display: block;
+  min-height: 1.2em;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 1em;
+  white-space: pre;
+  outline: none;
+}

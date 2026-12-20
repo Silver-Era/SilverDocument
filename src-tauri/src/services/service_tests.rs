@@ -3,7 +3,8 @@ use crate::infra::error::AppError;
 use crate::services::library_service::{self, AppState, LibraryInfo, LibrarySession};
 use crate::services::{
     asset_service, book_service, bookmark_service, directory_service, document_service,
-    file_chain_service, note_service, search_service, shelf_service, shortcut_service,
+    file_chain_service, keybinding_service, note_service, search_service, shelf_service,
+    shortcut_service, stats_service,
 };
 use crate::storage::file_store::FileStore;
 use serde_json::json;
@@ -1549,6 +1550,272 @@ fn file_chain_scan_builds_documents_in_tree_order_and_deduplicates() {
         }),
         "validation",
     );
+}
+
+#[test]
+fn content_and_hierarchy_stats_count_words_and_chars() {
+    // 文本计数规则：CJK 字符逐个计词，连续字母数字计为一个词，字符数不含空白
+    let text_stats = stats_service::count_text("你好 world 123！\n测试");
+    assert_eq!(text_stats.word_count, 6);
+    assert_eq!(text_stats.char_count, 13);
+
+    let (dir, state) = temp_state();
+    create_library_in(dir.path(), &state);
+    let (book_id, other_book_id, nested_dir_id, doc_root_id) = state
+        .with_session(|session| {
+            let book = book_service::create_book(session, "统计书")?;
+            let other_book = book_service::create_book(session, "统计书二")?;
+            let root_dir = directory_service::create_directory(session, &book.id, None, "第一章", None)?;
+            let nested_dir = directory_service::create_directory(
+                session,
+                &book.id,
+                Some(root_dir.id),
+                "第一节",
+                None,
+            )?;
+            let doc_root = document_service::create_document(session, &book.id, None, "根文档")?;
+            let content_root = json!({
+                "type": "doc",
+                "content": [
+                    { "type": "heading", "attrs": { "level": 1 }, "content": [{ "type": "text", "text": "标题" }] },
+                    { "type": "paragraph", "content": [{ "type": "text", "text": "你好 world" }] }
+                ]
+            });
+            document_service::save_document(session, &doc_root.id, None, content_root)?;
+            let doc_nested = document_service::create_document(
+                session,
+                &book.id,
+                Some(nested_dir.id.clone()),
+                "嵌套文档",
+            )?;
+            let content_nested = json!({
+                "type": "doc",
+                "content": [
+                    { "type": "paragraph", "content": [{ "type": "text", "text": "测试 123！" }] }
+                ]
+            });
+            document_service::save_document(session, &doc_nested.id, None, content_nested)?;
+            let doc_other = document_service::create_document(session, &other_book.id, None, "他书文档")?;
+            let content_other = json!({
+                "type": "doc",
+                "content": [
+                    { "type": "paragraph", "content": [{ "type": "text", "text": "其他书内容" }] }
+                ]
+            });
+            document_service::save_document(session, &doc_other.id, None, content_other)?;
+            Ok((book.id, other_book.id, nested_dir.id, doc_root.id))
+        })
+        .expect("准备统计数据失败");
+
+    // 单文档统计：标题(2字) + 你好(2) + world(1词) => 5 词；字符数 2+2+5=9
+    let doc_stats = state
+        .with_session(|session| stats_service::document_stats(session, &doc_root_id))
+        .expect("单文档统计失败");
+    assert_eq!(doc_stats.word_count, 5);
+    assert_eq!(doc_stats.char_count, 9);
+
+    // 书籍统计：根文档 5 词 + 嵌套文档（测试=2词、123=1词）3词 => 8 词；目录递归统计到父目录
+    let book_stats = state
+        .with_session(|session| stats_service::book_stats(session, &book_id))
+        .expect("书籍统计失败");
+    assert_eq!(book_stats.document_count, 2);
+    assert_eq!(book_stats.directory_count, 2);
+    assert_eq!(book_stats.word_count, 8);
+    let root_dir_stats = book_stats
+        .directories
+        .iter()
+        .find(|item| item.name == "第一章")
+        .expect("缺少第一章统计");
+    let nested_stats = book_stats
+        .directories
+        .iter()
+        .find(|item| item.directory_id == nested_dir_id)
+        .expect("缺少第一节统计");
+    assert_eq!(nested_stats.word_count, 3);
+    assert_eq!(nested_stats.document_count, 1);
+    assert_eq!(root_dir_stats.word_count, 3);
+    assert_eq!(root_dir_stats.document_count, 1);
+
+    // 文档库统计：两本书均未上架（统计书 8 词 + 统计书二 5 词 = 13 词）
+    let library_stats = state
+        .with_session(stats_service::library_stats)
+        .expect("文档库统计失败");
+    assert_eq!(library_stats.book_count, 2);
+    assert_eq!(library_stats.document_count, 3);
+    assert_eq!(library_stats.word_count, 13);
+    // 默认书架为空也会保留，未上架分组包含两本书
+    assert_eq!(library_stats.shelves.len(), 2);
+    let unshelved = library_stats
+        .shelves
+        .iter()
+        .find(|item| item.shelf_id.is_none())
+        .expect("缺少未上架分组统计");
+    assert_eq!(unshelved.book_count, 2);
+    assert_eq!(unshelved.word_count, 13);
+    assert_eq!(other_book_id.is_empty(), false);
+
+    // 书架统计（默认书架无书籍）
+    let shelf_stats = state
+        .with_session(|session| {
+            let shelf_id = shelf_service::list_shelves(session)?.first().map(|s| s.id.clone());
+            stats_service::shelf_stats(session, &shelf_id.unwrap_or_default())
+        })
+        .expect("书架统计失败");
+    assert_eq!(shelf_stats.book_count, 0);
+}
+
+#[test]
+fn gallery_and_inline_attachment_references_are_indexed() {
+    let (dir, state) = temp_state();
+    create_library_in(dir.path(), &state);
+    let (doc_id, hashes) = state
+        .with_session(|session| {
+            let book = book_service::create_book(session, "资源索引书")?;
+            let document = document_service::create_document(
+                session,
+                &book.id,
+                None,
+                "图集与行内附件",
+            )?;
+            let inline_hash = "a".repeat(64);
+            let gallery_hash_one = "b".repeat(64);
+            let gallery_hash_two = "c".repeat(64);
+            let content = json!({
+                "type": "doc",
+                "content": [
+                    {
+                        "type": "paragraph",
+                        "content": [
+                            { "type": "text", "text": "前" },
+                            {
+                                "type": "attachment",
+                                "attrs": {
+                                    "hash": inline_hash,
+                                    "name": "行内附件.png",
+                                    "mime": "image/png",
+                                    "size": 10,
+                                    "ext": "png",
+                                    "scale": 1
+                                }
+                            },
+                            { "type": "text", "text": "后" }
+                        ]
+                    },
+                    {
+                        "type": "gallery",
+                        "attrs": {
+                            "layout": "carousel",
+                            "images": [
+                                {
+                                    "hash": gallery_hash_one,
+                                    "name": "图集甲.png",
+                                    "mime": "image/png",
+                                    "size": 20,
+                                    "ext": "png"
+                                },
+                                {
+                                    "hash": gallery_hash_two,
+                                    "name": "图集乙.png",
+                                    "mime": "image/png",
+                                    "size": 30,
+                                    "ext": "png"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            });
+            document_service::save_document(session, &document.id, None, content)?;
+            let hashes = session.index.document_asset_hashes(&document.id)?;
+            Ok((document.id, hashes))
+        })
+        .expect("保存图集与行内附件文档失败");
+
+    // 行内附件与图集内全部图片哈希均应写入文档附件引用索引
+    let mut expected = vec!["a".repeat(64), "b".repeat(64), "c".repeat(64)];
+    expected.sort();
+    assert_eq!(hashes, expected);
+
+    // 图集与附件属性不参与正文字数统计
+    let doc_stats = state
+        .with_session(|session| stats_service::document_stats(session, &doc_id))
+        .expect("图集文档统计失败");
+    assert_eq!(doc_stats.word_count, 2);
+    assert_eq!(doc_stats.char_count, 2);
+}
+
+#[test]
+fn keybindings_normalize_update_conflict_and_reset() {
+    let dir = tempfile::tempdir().expect("创建临时目录失败");
+    let state = crate::services::library_service::AppState::new(dir.path().join("recent.json"));
+    let defaults = keybinding_service::list_keybindings(&state).expect("读取默认快捷键失败");
+    assert_eq!(defaults.len(), keybinding_service::KEYBINDING_ACTIONS.len());
+    assert_eq!(
+        defaults.iter().find(|item| item.action == "bold").map(|item| item.keys.as_str()),
+        Some("Mod-b")
+    );
+
+    // 键位规范化：修饰键顺序统一、别名归一化、主键小写
+    assert_eq!(
+        keybinding_service::normalize_keys("shift + ctrl + B").expect("规范化失败"),
+        "Mod-Shift-b"
+    );
+    assert_eq!(
+        keybinding_service::normalize_keys("alt+mod+enter").expect("规范化失败"),
+        "Mod-Alt-enter"
+    );
+    assert_error_code(keybinding_service::normalize_keys(""), "validation");
+    assert_error_code(keybinding_service::normalize_keys("Mod+Shift"), "validation");
+    assert_error_code(keybinding_service::normalize_keys("Mod+NotAKey"), "validation");
+
+    // 更新单个动作
+    let updated = keybinding_service::update_keybindings(
+        &state,
+        vec![crate::domain::model::Keybinding {
+            action: "bold".to_string(),
+            keys: "ctrl+alt+b".to_string(),
+        }],
+    )
+    .expect("更新快捷键失败");
+    assert_eq!(
+        updated.iter().find(|item| item.action == "bold").map(|item| item.keys.as_str()),
+        Some("Mod-Alt-b")
+    );
+    // 未知动作拒绝
+    assert_error_code(
+        keybinding_service::update_keybindings(
+            &state,
+            vec![crate::domain::model::Keybinding {
+                action: "unknown".to_string(),
+                keys: "Mod-u".to_string(),
+            }],
+        ),
+        "validation",
+    );
+    // 与其他动作键位冲突拒绝
+    assert_error_code(
+        keybinding_service::update_keybindings(
+            &state,
+            vec![crate::domain::model::Keybinding {
+                action: "bold".to_string(),
+                keys: "Mod-Shift-b".to_string(),
+            }],
+        ),
+        "conflict",
+    );
+    // 重启后仍读取自定义配置
+    let reloaded = keybinding_service::list_keybindings(&state).expect("读取失败");
+    assert_eq!(
+        reloaded.iter().find(|item| item.action == "bold").map(|item| item.keys.as_str()),
+        Some("Mod-Alt-b")
+    );
+    // 恢复默认
+    let reset = keybinding_service::reset_keybindings(&state).expect("重置失败");
+    assert_eq!(
+        reset.iter().find(|item| item.action == "bold").map(|item| item.keys.as_str()),
+        Some("Mod-b")
+    );
+    assert!(!state.keybindings_file().exists());
 }
 
 #[test]

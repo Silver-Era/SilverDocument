@@ -2,8 +2,8 @@ use crate::infra::error::AppError;
 use crate::services::library_service::AppState;
 use crate::services::{
     asset_service, book_service, bookmark_service, directory_service, document_service,
-    file_chain_service, library_service, note_service, search_service, shelf_service,
-    shortcut_service,
+    file_chain_service, keybinding_service, library_service, note_service, search_service,
+    shelf_service, shortcut_service, stats_service,
 };
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -322,6 +322,20 @@ pub fn dispatch(
                 .map(|_| Value::Null),
         ),
 
+        // 字数统计
+        ("GET", ["library", "stats"]) => {
+            service_result(state.with_session(stats_service::library_stats))
+        }
+        ("GET", ["shelves", shelf_id, "stats"]) => service_result(
+            state.with_session(|session| stats_service::shelf_stats(session, shelf_id)),
+        ),
+        ("GET", ["books", book_id, "stats"]) => service_result(
+            state.with_session(|session| stats_service::book_stats(session, book_id)),
+        ),
+        ("GET", ["documents", id, "stats"]) => service_result(
+            state.with_session(|session| stats_service::document_stats(session, id)),
+        ),
+
         // 书籍级书签
         ("GET", ["books", book_id, "bookmarks"]) => service_result(
             state.with_session(|session| bookmark_service::list_bookmarks(session, book_id)),
@@ -583,6 +597,50 @@ pub fn dispatch(
                 .with_session(|session| document_service::delete_document(session, id))
                 .map(|_| Value::Null),
         ),
+
+        // 应用级快捷键配置
+        ("GET", ["keybindings"]) => {
+            service_result(keybinding_service::list_keybindings(state))
+        }
+        ("PUT" | "POST", ["keybindings"]) => match body_object(body) {
+            Ok(map) => {
+                let entries_result: Result<Vec<crate::domain::model::Keybinding>, ApiResponse> =
+                    (|| {
+                        let Some(value) = map.get("entries") else {
+                            return Err(ApiResponse::bad_request("缺少 entries 字段"));
+                        };
+                        let Some(array) = value.as_array() else {
+                            return Err(ApiResponse::bad_request("entries 必须是数组"));
+                        };
+                        let mut entries = Vec::new();
+                        for item in array {
+                            let action = item
+                                .get("action")
+                                .and_then(Value::as_str)
+                                .ok_or_else(|| ApiResponse::bad_request("entries 项缺少 action"))?;
+                            let keys = item
+                                .get("keys")
+                                .and_then(Value::as_str)
+                                .ok_or_else(|| ApiResponse::bad_request("entries 项缺少 keys"))?;
+                            entries.push(crate::domain::model::Keybinding {
+                                action: action.to_string(),
+                                keys: keys.to_string(),
+                            });
+                        }
+                        Ok(entries)
+                    })();
+                match entries_result {
+                    Ok(entries) => service_result(keybinding_service::update_keybindings(
+                        state, entries,
+                    )),
+                    Err(err) => err,
+                }
+            }
+            Err(err) => err,
+        },
+        ("POST", ["keybindings", "reset"]) => {
+            service_result(keybinding_service::reset_keybindings(state))
+        }
 
         // 应用级快捷词
         ("GET", ["shortcut-words"]) => service_result(

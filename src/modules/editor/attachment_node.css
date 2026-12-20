@@ -1,89 +1,179 @@
 .attachment-node {
-  margin: 10px 0;
-  padding: 12px 14px;
+  display: inline-block;
+  max-width: 100%;
+  margin: 4px 6px;
+  vertical-align: middle;
+  line-height: 1.4;
+  white-space: normal;
+  cursor: default;
+}
+
+.attachment-node-selected .attachment-card {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-accent-soft);
+}
+
+.attachment-card {
+  display: inline-flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  padding: 4px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: #fbfaf7;
+  overflow: hidden;
 }
 
 .attachment-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 4px;
+  width: 100%;
+  margin-bottom: 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  user-select: none;
 }
 
 .attachment-badge {
-  padding: 2px 6px;
+  flex-shrink: 0;
+  padding: 1px 5px;
   border-radius: 4px;
   background: var(--color-accent-soft);
   color: var(--color-accent);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  flex-shrink: 0;
 }
 
 .attachment-name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 600;
 }
 
-.attachment-meta {
+.attachment-scale-controls {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.attachment-tool {
+  min-width: 18px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
   color: var(--color-muted);
-  font-size: 12px;
-  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.attachment-tool:hover:not(:disabled) {
+  border-color: var(--color-border);
+  background: #fff;
+  color: var(--color-accent);
+}
+
+.attachment-tool:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.attachment-scale-value {
+  min-width: 34px;
+  color: var(--color-muted);
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 10px;
+  text-align: center;
 }
 
 .attachment-delete {
-  padding: 3px 8px;
+  flex-shrink: 0;
+  padding: 0 5px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: 3px;
   background: transparent;
   color: var(--color-muted);
-  font-size: 12px;
+  font-size: 10px;
+  line-height: 1.5;
   cursor: pointer;
 }
 
 .attachment-delete:hover {
-  border-color: var(--color-border);
+  border-color: #d9a3a3;
   background: #fff;
-  color: var(--color-danger);
+  color: #a54545;
+}
+
+.attachment-image {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-sm);
+}
+
+.attachment-video {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  max-height: 420px;
+  border-radius: var(--radius-sm);
+  background: #000;
 }
 
 .attachment-audio {
   display: block;
   width: 100%;
-  margin-top: 10px;
-}
-
-.attachment-video {
-  display: block;
   max-width: 100%;
-  max-height: 360px;
-  margin-top: 10px;
-  border-radius: var(--radius-sm);
-  background: #000;
+  height: 32px;
 }
 
-.attachment-image {
+.attachment-missing {
   display: block;
-  max-width: 100%;
-  max-height: 360px;
-  margin-top: 10px;
-  border-radius: var(--radius-sm);
-}
-
-.attachment-footer {
-  margin-top: 8px;
+  padding: 8px;
   color: var(--color-muted);
   font-size: 11px;
-  font-family: "Cascadia Code", Consolas, monospace;
+  text-align: center;
 }
 
-.attachment-hash {
+.attachment-caption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 3px;
+  color: var(--color-muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.attachment-caption-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-caption-meta {
+  flex-shrink: 0;
+}
+
+.attachment-meta {
+  display: block;
+  margin-top: 4px;
+  color: var(--color-muted);
+  font-size: 10px;
+  line-height: 1.4;
   word-break: break-all;
 }

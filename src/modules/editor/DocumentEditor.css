@@ -51,3 +51,21 @@
 .save-status[data-dirty="true"] {
   color: var(--color-warning);
 }
+
+.document-stats-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  flex-shrink: 0;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--color-border);
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
+.document-stat-item strong {
+  color: var(--color-ink-soft);
+  font-weight: 600;
+}

@@ -1,0 +1,133 @@
+.keybindings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 760px;
+}
+
+.keybindings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.keybindings-head h2 {
+  margin: 0;
+}
+
+.keybindings-head-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.keybindings-head-actions .button-secondary {
+  padding: 4px 9px;
+  font-size: 12px;
+}
+
+.keybinding-recording {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-size: 12px;
+}
+
+.keybinding-error {
+  margin: 0;
+}
+
+.keybinding-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.keybinding-group h3 {
+  margin: 0 0 4px;
+  color: var(--color-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.keybinding-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.keybinding-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px 52px 42px;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  font-size: 12px;
+}
+
+.keybinding-row-recording {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.keybinding-info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.keybinding-info strong {
+  font-size: 12.5px;
+}
+
+.keybinding-info span {
+  color: var(--color-muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.keybinding-keys {
+  padding: 2px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  background: var(--color-paper);
+  color: var(--color-accent);
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 11px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.keybinding-tag {
+  justify-self: start;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--color-paper);
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+.keybinding-tag-custom {
+  background: #fbf3e8;
+  color: #8a5a2b;
+}
+
+.keybinding-row .text-button {
+  font-size: 11px;
+  text-align: right;
+}

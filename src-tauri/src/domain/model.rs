@@ -293,6 +293,13 @@ impl Bookmark {
     }
 }
 
+// 应用级编辑器快捷键定义
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Keybinding {
+    pub action: String,
+    pub keys: String,
+}
+
 // 应用级快捷词定义（触发词替换为预定义内容）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShortcutWord {

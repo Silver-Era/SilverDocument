@@ -371,6 +371,27 @@
   white-space: nowrap;
 }
 
+.tree-words {
+  flex-shrink: 0;
+  color: var(--color-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.book-stats-summary {
+  color: var(--color-accent);
+}
+
+.directory-stats {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-paper);
+  color: var(--color-ink-soft);
+  font-size: 12px;
+}
+
 .node-detail-panel {
   display: flex;
   flex-direction: column;
@@ -771,6 +792,10 @@
 
 .content-tree-panel .tree-description {
   max-width: 66px;
+}
+
+.content-tree-panel .tree-words {
+  font-size: 9.5px;
 }
 
 .content-tree-panel .node-badge {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { parse_app_error } from "../../shared/ipc/error";
-import type { ProseMirrorDoc } from "../../shared/ipc/types";
+import type { ContentStats, ProseMirrorDoc } from "../../shared/ipc/types";
+import { count_content, format_count } from "../../shared/utils/stats";
 import RichTextEditor from "./RichTextEditor";
 import "./DocumentEditor.css";
 
@@ -33,6 +34,10 @@ export default function DocumentEditor({
   const [saved_at, set_saved_at] = useState<string | null>(null);
   // 保存错误
   const [error, set_error] = useState<string | null>(null);
+  // 正文字数与字符数（实时随编辑更新）
+  const [content_stats, set_content_stats] = useState<ContentStats>(() =>
+    count_content(initial_content),
+  );
 
   // 最新标题与正文引用，供保存逻辑读取
   const title_ref = useRef(initial_title);
@@ -59,6 +64,7 @@ export default function DocumentEditor({
   // 编辑正文
   function handle_content_change(content: ProseMirrorDoc) {
     content_ref.current = content;
+    set_content_stats(count_content(content));
     mark_dirty();
   }
 
@@ -109,6 +115,9 @@ export default function DocumentEditor({
   // 监听 Ctrl+S 手动保存
   useEffect(() => {
     function handle_keydown(event: KeyboardEvent) {
+      // 已被编辑器快捷键消费的事件不再触发保存
+      if (event.defaultPrevented)
+        return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
         void perform_save();
@@ -151,6 +160,14 @@ export default function DocumentEditor({
         </div>
       </div>
       <RichTextEditor initial_content={initial_content} on_change={handle_content_change} />
+      <div className="document-stats-bar" aria-label="文档字数统计">
+        <span className="document-stat-item" title="按中文逐字、连续英文与数字逐词统计">
+          字数 <strong>{format_count(content_stats.word_count)}</strong>
+        </span>
+        <span className="document-stat-item" title="不含空白字符的字符总数">
+          字符 <strong>{format_count(content_stats.char_count)}</strong>
+        </span>
+      </div>
     </div>
   );
 }

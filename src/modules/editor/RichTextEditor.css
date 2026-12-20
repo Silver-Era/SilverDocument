@@ -1,4 +1,6 @@
 .rich-editor {
+  /* 文档底部留白上限：保证滚动到底部时下方仍有充足空白编辑空间 */
+  --editor-bottom-space: clamp(280px, 50vh, 640px);
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -101,11 +103,13 @@
   min-height: 0;
   overflow-y: auto;
   padding: 2px 2px 0;
+  overscroll-behavior: contain;
+  scroll-padding-bottom: var(--editor-bottom-space);
 }
 
 .rich-editor-content {
   min-height: 100%;
-  padding: 4px 4px 64px;
+  padding: 6px 6px var(--editor-bottom-space);
   outline: none;
   line-height: 1.8;
   font-size: 15px;

@@ -2,6 +2,8 @@ import { createElement, useEffect, useRef, type ReactNode } from "react";
 import type { ProseMirrorDoc } from "../../shared/ipc/types";
 import { build_asset_url } from "../../shared/utils/asset";
 import { format_size } from "../../shared/utils/format";
+import GalleryDisplay from "../editor/gallery_display";
+import { normalize_gallery_images, normalize_gallery_layout } from "../editor/gallery_utils";
 
 // 宽松的 ProseMirror 节点结构
 interface AnyNode {
@@ -168,6 +170,15 @@ function render_block(node: AnyNode, key: string): ReactNode {
       );
     case "horizontalRule":
       return <hr key={key} />;
+    case "gallery": {
+      const layout = normalize_gallery_layout(node.attrs?.layout);
+      const images = normalize_gallery_images(node.attrs?.images);
+      return (
+        <div key={key} className="reader-gallery">
+          <GalleryDisplay images={images} layout={layout} />
+        </div>
+      );
+    }
     case "attachment":
       return <ReaderAttachment key={key} attrs={node.attrs} />;
     case "encryptedText":

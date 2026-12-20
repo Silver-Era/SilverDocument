@@ -938,6 +938,21 @@ fn collect_plain_text(value: &Value, out: &mut Vec<String>) {
                     out.push(name.to_string());
                 }
             }
+            // 图集节点补充各图片名称参与检索
+            if map.get("type").and_then(Value::as_str) == Some("gallery") {
+                if let Some(images) = map
+                    .get("attrs")
+                    .and_then(Value::as_object)
+                    .and_then(|attrs| attrs.get("images"))
+                    .and_then(Value::as_array)
+                {
+                    for image in images {
+                        if let Some(name) = image.get("name").and_then(Value::as_str) {
+                            out.push(name.to_string());
+                        }
+                    }
+                }
+            }
             for child in map.values() {
                 collect_plain_text(child, out);
             }
@@ -1004,12 +1019,10 @@ fn extract_asset_hashes(content: &Value) -> Vec<String> {
 fn collect_asset_hashes(value: &Value, out: &mut BTreeSet<String>) {
     match value {
         Value::Object(map) => {
-            // 节点 attrs 中的合法哈希视为附件引用
-            if let Some(attrs) = map.get("attrs").and_then(Value::as_object) {
-                if let Some(hash) = attrs.get("hash").and_then(Value::as_str) {
-                    if validate_hash(hash).is_ok() {
-                        out.insert(hash.to_string());
-                    }
+            // 任意对象中的合法 hash 字段视为附件引用（覆盖附件节点与图集图片列表）
+            if let Some(hash) = map.get("hash").and_then(Value::as_str) {
+                if validate_hash(hash).is_ok() {
+                    out.insert(hash.to_string());
                 }
             }
             for child in map.values() {

@@ -143,6 +143,69 @@ export interface ShortcutWord {
   updated_at: string;
 }
 
+// 编辑器动作快捷键配置
+export interface Keybinding {
+  action: string;
+  keys: string;
+}
+
+// 文本字数统计
+export interface ContentStats {
+  word_count: number;
+  char_count: number;
+}
+
+// 单文档统计
+export interface DocumentStats {
+  document_id: string;
+  title: string;
+  word_count: number;
+  char_count: number;
+}
+
+// 目录统计（包含全部子目录与文档）
+export interface DirectoryStats {
+  directory_id: string;
+  name: string;
+  parent_id: string | null;
+  word_count: number;
+  char_count: number;
+  document_count: number;
+}
+
+// 书籍统计
+export interface BookStats {
+  book_id: string;
+  name: string;
+  word_count: number;
+  char_count: number;
+  document_count: number;
+  directory_count: number;
+  documents: DocumentStats[];
+  directories: DirectoryStats[];
+}
+
+// 书架/分组统计
+export interface ShelfStats {
+  shelf_id: string | null;
+  name: string;
+  book_count: number;
+  directory_count: number;
+  document_count: number;
+  word_count: number;
+  char_count: number;
+}
+
+// 文档库统计
+export interface LibraryStats {
+  book_count: number;
+  directory_count: number;
+  document_count: number;
+  word_count: number;
+  char_count: number;
+  shelves: ShelfStats[];
+}
+
 // 小记
 export interface NoteRecord {
   schema_version: number;

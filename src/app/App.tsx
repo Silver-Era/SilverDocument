@@ -6,6 +6,8 @@ import LibraryGate from "../modules/library/LibraryGate";
 import BookshelfView from "../modules/bookshelf/BookshelfView";
 import NotesView from "../modules/notes/NotesView";
 import SearchView from "../modules/search/SearchView";
+import KeybindingsPanel from "../modules/settings/KeybindingsPanel";
+import LibraryStatsPanel from "../modules/settings/LibraryStatsPanel";
 import ShortcutWordsPanel from "../modules/settings/ShortcutWordsPanel";
 import type { SearchRecord } from "../shared/ipc/types";
 import "./App.css";
@@ -35,22 +37,6 @@ const NAV_ICONS: Record<NavSection, string> = {
   search: "搜",
   settings: "设",
 };
-
-// 编辑器常用快捷键说明
-const EDITOR_SHORTCUTS: { keys: string; action: string }[] = [
-  { keys: "Ctrl + B", action: "加粗" },
-  { keys: "Ctrl + I", action: "斜体" },
-  { keys: "Ctrl + U", action: "下划线" },
-  { keys: "Ctrl + Shift + S", action: "删除线" },
-  { keys: "Ctrl + Shift + H", action: "文本高亮" },
-  { keys: "Ctrl + E", action: "行内代码" },
-  { keys: "Ctrl + Alt + 1 / 2 / 3", action: "一级 / 二级 / 三级标题" },
-  { keys: "Ctrl + Shift + 7 / 8", action: "有序 / 无序列表" },
-  { keys: "Ctrl + Shift + B", action: "引用" },
-  { keys: "Ctrl + Alt + C", action: "代码块" },
-  { keys: "Ctrl + Z / Ctrl + Shift + Z", action: "撤销 / 重做" },
-  { keys: "Ctrl + S", action: "立即保存当前文档或小记" },
-];
 
 // 分区标题
 const SECTION_TITLES: Record<NavSection, { title: string; subtitle: string }> = {
@@ -214,20 +200,8 @@ function App() {
                 关闭当前文档库
               </button>
             </div>
-            <div className="panel-card">
-              <h2>编辑快捷键</h2>
-              <dl className="shortcut-list">
-                {EDITOR_SHORTCUTS.map((item) => (
-                  <div className="shortcut-row" key={item.keys}>
-                    <dt>{item.keys}</dt>
-                    <dd>{item.action}</dd>
-                  </div>
-                ))}
-              </dl>
-              <p className="muted-text">
-                编辑器支持工具栏操作与上述快捷键；工具栏可折叠并记住折叠偏好。
-              </p>
-            </div>
+            <LibraryStatsPanel />
+            <KeybindingsPanel />
             <ShortcutWordsPanel />
           </section>
         )}

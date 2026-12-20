@@ -24,9 +24,11 @@ import {
 import { bookmark_list } from "../../shared/ipc/bookmark";
 import { parse_app_error } from "../../shared/ipc/error";
 import { file_chain_get } from "../../shared/ipc/file_chain";
+import { stats_book } from "../../shared/ipc/stats";
 import type {
   Book,
   Bookmark,
+  BookStats,
   Bookshelf,
   DirectoryRecord,
   DocumentRecord,
@@ -34,6 +36,7 @@ import type {
   FileChain,
 } from "../../shared/ipc/types";
 import { format_time } from "../../shared/utils/format";
+import { format_count } from "../../shared/utils/stats";
 import DocumentEditor from "../editor/DocumentEditor";
 import BookmarkPanel from "./BookmarkPanel";
 import DocumentBookmarks from "./DocumentBookmarks";
@@ -82,6 +85,9 @@ interface NodeItemProps {
   // 目录展开状态映射与切换回调（由书籍维度统一管理并持久化）
   expanded_map: ExpandedMap;
   on_toggle_expanded: (directory_id: string, expanded: boolean) => void;
+  // 各文档与目录字数统计映射（目录含子目录与文档累计）
+  document_words: Record<string, number>;
+  directory_words: Record<string, number>;
 }
 
 // 递归渲染目录/文档树节点
@@ -97,6 +103,8 @@ function NodeItem({
   on_drag_end,
   expanded_map,
   on_toggle_expanded,
+  document_words,
+  directory_words,
 }: NodeItemProps) {
   // 目录展开状态：优先读取记忆，未记忆时仅根级默认展开
   const expanded = is_directory_expanded(expanded_map, item.id, depth);
@@ -139,6 +147,11 @@ function NodeItem({
               {item.directory.description}
             </span>
           )}
+          {typeof directory_words[item.id] === "number" && (
+            <span className="tree-words" title="目录内字数（含子目录与全部文档）">
+              {format_count(directory_words[item.id])} 字
+            </span>
+          )}
         </div>
         {expanded && item.children.length > 0 && (
           <div className="tree-children">
@@ -156,6 +169,8 @@ function NodeItem({
                 on_drag_end={on_drag_end}
                 expanded_map={expanded_map}
                 on_toggle_expanded={on_toggle_expanded}
+                document_words={document_words}
+                directory_words={directory_words}
               />
             ))}
           </div>
@@ -179,6 +194,11 @@ function NodeItem({
         <span className="drag-handle" title="拖拽排序或移动到目录">⋮⋮</span>
         <span className="node-badge node-badge-document">文</span>
         <span className="tree-label">{item.document.title}</span>
+        {typeof document_words[item.id] === "number" && (
+          <span className="tree-words" title="文档正文字数">
+            {format_count(document_words[item.id])} 字
+          </span>
+        )}
         <span className="tree-meta">{format_time(item.document.updated_at)}</span>
       </div>
     </div>
@@ -228,6 +248,9 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
   const [bookmarks, set_bookmarks] = useState<Bookmark[]>([]);
   // 当前书籍的文件链
   const [file_chain, set_file_chain] = useState<FileChain | null>(null);
+  // 当前书籍的字数统计
+  const [book_stats, set_book_stats] = useState<BookStats | null>(null);
+  const [stats_version, set_stats_version] = useState(0);
   // 书籍内容左栏当前页签（目录 / 书签 / 文件链）
   const [left_panel_tab, set_left_panel_tab] = useState<"tree" | "bookmarks" | "chain">("tree");
   // 阅读/播放窗口开关与当前链项索引
@@ -269,6 +292,23 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
   const tree = useMemo(() => build_book_tree(directories, documents), [directories, documents]);
   // 当前选中书籍
   const selected_book = books.find((book) => book.id === selected_book_id) ?? null;
+  // 仅采用与当前书籍匹配的统计结果
+  const active_book_stats =
+    book_stats && book_stats.book_id === selected_book_id ? book_stats : null;
+  // 文档 ID → 字数
+  const document_words = useMemo(() => {
+    const result: Record<string, number> = {};
+    for (const item of active_book_stats?.documents ?? [])
+      result[item.document_id] = item.word_count;
+    return result;
+  }, [active_book_stats]);
+  // 目录 ID → 累计字数
+  const directory_words = useMemo(() => {
+    const result: Record<string, number> = {};
+    for (const item of active_book_stats?.directories ?? [])
+      result[item.directory_id] = item.word_count;
+    return result;
+  }, [active_book_stats]);
   // 当前选中书架
   const selected_shelf = shelves.find((shelf) => shelf.id === selected_shelf_id) ?? null;
   // 当前书架内已上架书籍
@@ -298,6 +338,12 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
     selected_node?.kind === "directory"
       ? directories.find((item) => item.id === selected_node.id) ?? null
       : null;
+  // 当前选中目录的累计统计
+  const selected_directory_stats = selected_directory
+    ? active_book_stats?.directories.find(
+        (item) => item.directory_id === selected_directory.id,
+      ) ?? null
+    : null;
   // 待新建节点所在目录（根级为 null）
   const context_parent_id = selected_node?.kind === "directory" ? selected_node.id : null;
   const context_parent_name =
@@ -339,6 +385,8 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
       const [dirs, docs] = await Promise.all([directory_list(book_id), document_list(book_id)]);
       set_directories(dirs);
       set_documents(docs);
+      // 内容结构变化后刷新书籍统计
+      set_stats_version((value) => value + 1);
     } catch (err) {
       set_error(parse_app_error(err).message);
     }
@@ -374,6 +422,27 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
     void load_books();
     void load_shelves();
   }, []);
+
+  // 加载当前书籍字数统计（目录与文档明细）
+  useEffect(() => {
+    if (!selected_book_id) {
+      set_book_stats(null);
+      return;
+    }
+    let cancelled = false;
+    stats_book(selected_book_id)
+      .then((stats) => {
+        if (!cancelled)
+          set_book_stats(stats);
+      })
+      .catch(() => {
+        if (!cancelled)
+          set_book_stats(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selected_book_id, stats_version]);
 
   // 切换书籍时加载内容并应用待选节点
   useEffect(() => {
@@ -1134,7 +1203,19 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
               <header className="book-header">
                 <div className="book-header-title">
                   <h2>{selected_book.name}</h2>
-                  <p>{selected_book.description || "目录与文档 · 可拖拽排序"}</p>
+                  <p>
+                    {selected_book.description || "目录与文档 · 可拖拽排序"}
+                    {active_book_stats && (
+                      <span
+                        className="book-stats-summary"
+                        title={`全书 ${format_count(active_book_stats.word_count)} 字 · ${format_count(active_book_stats.char_count)} 字符`}
+                      >
+                        {" · "}
+                        {format_count(active_book_stats.word_count)} 字 ·{" "}
+                        {active_book_stats.document_count} 篇 · {active_book_stats.directory_count} 个目录
+                      </span>
+                    )}
+                  </p>
                 </div>
                 <div className="book-header-actions">
                   <button
@@ -1318,6 +1399,8 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
                           }}
                           expanded_map={expanded_map}
                           on_toggle_expanded={handle_toggle_expanded}
+                          document_words={document_words}
+                          directory_words={directory_words}
                         />
                       ))
                     )}
@@ -1374,6 +1457,13 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
                           删除目录
                         </button>
                       </div>
+                      {selected_directory_stats && (
+                        <p className="directory-stats" title="包含本目录及全部子目录内文档的统计">
+                          本目录共 {selected_directory_stats.document_count} 篇文档 ·{" "}
+                          {format_count(selected_directory_stats.word_count)} 字 ·{" "}
+                          {format_count(selected_directory_stats.char_count)} 字符（含子目录）
+                        </p>
+                      )}
                       <p className="muted-text">
                         创建时间：{format_time(selected_directory.created_at)} · 更新时间：
                         {format_time(selected_directory.updated_at)}
@@ -1418,6 +1508,8 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
                                   : item,
                               ),
                             );
+                            // 保存后刷新书籍与目录字数统计
+                            set_stats_version((value) => value + 1);
                           }}
                         />
                       </div>

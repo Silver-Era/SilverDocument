@@ -4,11 +4,21 @@ import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { asset_import } from "../../shared/ipc/asset";
 import { parse_app_error } from "../../shared/ipc/error";
+import { keybinding_list } from "../../shared/ipc/keybinding";
 import { shortcut_word_list } from "../../shared/ipc/shortcut";
 import { encrypt_text } from "../../shared/utils/crypto";
+import {
+  DEFAULT_KEYBINDINGS,
+  MANAGED_DEFAULT_KEYS,
+  build_keybinding_map,
+  event_to_keybinding,
+  format_keybinding,
+} from "../../shared/utils/keybindings";
 import { split_shortcut_lines } from "../../shared/utils/shortcut_words";
-import type { ProseMirrorDoc, ShortcutWord } from "../../shared/ipc/types";
+import type { Keybinding, ProseMirrorDoc, ShortcutWord } from "../../shared/ipc/types";
+import { normalize_editor_content } from "./content_normalize";
 import { EDITOR_EXTENSIONS } from "./extensions";
+import { asset_to_gallery_image, is_image_asset } from "./gallery_utils";
 import { ShortcutWords } from "./shortcut_words_extension";
 import "./RichTextEditor.css";
 
@@ -76,12 +86,50 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
   const [attaching, set_attaching] = useState(false);
   // 附件导入错误
   const [attach_error, set_attach_error] = useState<string | null>(null);
+  // 图集导入中标记与错误
+  const [inserting_gallery, set_inserting_gallery] = useState(false);
+  const [gallery_error, set_gallery_error] = useState<string | null>(null);
   // 加密文本对话框与状态
   const [encrypt_dialog, set_encrypt_dialog] = useState<EncryptDialogState | null>(null);
   const [encrypt_error, set_encrypt_error] = useState<string | null>(null);
   const [encrypting, set_encrypting] = useState(false);
   // 工具栏折叠状态（持久化到本地存储）
   const [toolbar_collapsed, set_toolbar_collapsed] = useState(load_toolbar_collapsed);
+  // 当前快捷键配置与查找映射
+  const [keybindings, set_keybindings] = useState<Keybinding[]>(DEFAULT_KEYBINDINGS);
+  const keybinding_map_ref = useRef(build_keybinding_map(DEFAULT_KEYBINDINGS));
+  // 编辑器快捷键动作执行器（渲染后绑定最新编辑器实例）
+  const key_action_ref = useRef<(action: string) => boolean>(() => false);
+  // 当前动作与键位映射，用于工具栏提示
+  const action_keys = useMemo(
+    () => new Map(keybindings.map((item) => [item.action, item.keys])),
+    [keybindings],
+  );
+
+  // 读取自定义快捷键配置（读取失败时沿用默认键位）
+  useEffect(() => {
+    let cancelled = false;
+    keybinding_list()
+      .then((list) => {
+        if (cancelled)
+          return;
+        const safe_list = Array.isArray(list) && list.length > 0 ? list : DEFAULT_KEYBINDINGS;
+        set_keybindings(safe_list);
+        keybinding_map_ref.current = build_keybinding_map(safe_list);
+      })
+      .catch(() => {
+        // 后端不可用时保持默认键位
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // 生成带当前键位的工具栏提示
+  function key_title(action: string, label: string): string {
+    const keys = action_keys.get(action);
+    return keys ? `${label} (${format_keybinding(keys)})` : label;
+  }
 
   // 切换工具栏折叠状态并持久化偏好
   function toggle_toolbar() {
@@ -130,12 +178,38 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
   const editor = useEditor(
     {
       extensions: editor_extensions,
-      content: initial_content as unknown as JSONContent,
+      // 兼容历史块级附件：载入前包裹进行内段落
+      content: normalize_editor_content(initial_content) as unknown as JSONContent,
       shouldRerenderOnTransaction: true,
       editorProps: {
         attributes: {
           class: "rich-editor-content",
           spellcheck: "false",
+        },
+        handleKeyDown(_view, event) {
+          if (event.isComposing)
+            return false;
+          const canonical = event_to_keybinding(event);
+          if (!canonical)
+            return false;
+          const lower = canonical.toLowerCase();
+          const action = keybinding_map_ref.current.get(lower);
+          if (action) {
+            // 命中自定义键位：执行对应动作并阻止内置快捷键重复处理
+            if (key_action_ref.current(action)) {
+              event.preventDefault();
+              event.stopPropagation();
+              return true;
+            }
+            return false;
+          }
+          // 已被改键的旧默认键位直接拦截，避免内置快捷键残留生效
+          if (MANAGED_DEFAULT_KEYS.has(lower)) {
+            event.preventDefault();
+            event.stopPropagation();
+            return true;
+          }
+          return false;
         },
       },
       onUpdate({ editor: current_editor }) {
@@ -183,6 +257,46 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
       set_attach_error(parse_app_error(err).message);
     } finally {
       set_attaching(false);
+    }
+  }
+
+  // 选择本地图片并插入图集节点
+  async function handle_insert_gallery() {
+    if (!editor || inserting_gallery)
+      return;
+    set_gallery_error(null);
+    set_inserting_gallery(true);
+    try {
+      const selected = await open({
+        multiple: true,
+        title: "选择图片插入图集",
+        filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif"] }],
+      });
+      // 规范化对话框返回值为路径数组
+      const paths: string[] =
+        typeof selected === "string"
+          ? [selected]
+          : Array.isArray(selected)
+            ? selected.filter((item): item is string => typeof item === "string")
+            : [];
+      if (paths.length === 0)
+        return;
+      const assets = await asset_import(paths);
+      const images = assets.filter((asset) => is_image_asset(asset)).map(asset_to_gallery_image);
+      // 仅允许图片进入图集
+      if (images.length === 0) {
+        set_gallery_error("请选择图片文件（PNG / JPG / GIF / WebP 等）");
+        return;
+      }
+      editor
+        .chain()
+        .focus()
+        .insertContent({ type: "gallery", attrs: { layout: "grid", images } })
+        .run();
+    } catch (err) {
+      set_gallery_error(`图集导入失败：${parse_app_error(err).message}`);
+    } finally {
+      set_inserting_gallery(false);
     }
   }
 
@@ -293,6 +407,82 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
       editor.chain().focus().setTextSelection({ from: dialog.from, to: dialog.to }).run();
   }
 
+  // 绑定快捷键动作执行器：按动作标识调用对应编辑器命令或界面交互
+  key_action_ref.current = (action: string) => {
+    if (!editor)
+      return false;
+    switch (action) {
+      case "bold":
+        editor.chain().focus().toggleBold().run();
+        return true;
+      case "italic":
+        editor.chain().focus().toggleItalic().run();
+        return true;
+      case "underline":
+        editor.chain().focus().toggleUnderline().run();
+        return true;
+      case "strike":
+        editor.chain().focus().toggleStrike().run();
+        return true;
+      case "highlight":
+        editor.chain().focus().toggleHighlight().run();
+        return true;
+      case "inlineCode":
+        editor.chain().focus().toggleCode().run();
+        return true;
+      case "heading1":
+        editor.chain().focus().toggleHeading({ level: 1 }).run();
+        return true;
+      case "heading2":
+        editor.chain().focus().toggleHeading({ level: 2 }).run();
+        return true;
+      case "heading3":
+        editor.chain().focus().toggleHeading({ level: 3 }).run();
+        return true;
+      case "bulletList":
+        editor.chain().focus().toggleBulletList().run();
+        return true;
+      case "orderedList":
+        editor.chain().focus().toggleOrderedList().run();
+        return true;
+      case "blockquote":
+        editor.chain().focus().toggleBlockquote().run();
+        return true;
+      case "codeBlock":
+        editor.chain().focus().toggleCodeBlock().run();
+        return true;
+      case "link":
+        handle_link();
+        return true;
+      case "clearFormat":
+        editor.chain().focus().unsetAllMarks().clearNodes().run();
+        return true;
+      case "horizontalRule":
+        editor.chain().focus().setHorizontalRule().run();
+        return true;
+      case "encryptText":
+        handle_encrypt_click();
+        return true;
+      case "shortcutWords":
+        set_shortcut_picker_open((value) => !value);
+        return true;
+      case "insertGallery":
+        void handle_insert_gallery();
+        return true;
+      case "insertAttachment":
+        void handle_attach();
+        return true;
+      case "undo":
+        editor.chain().focus().undo().run();
+        return true;
+      case "redo":
+        editor.chain().focus().redo().run();
+        return true;
+      default:
+        return false;
+    }
+  };
+
   return (
     <div className="rich-editor">
       {toolbar_collapsed ? (
@@ -318,13 +508,13 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
           <ToolbarButton
             editor={editor}
             label="撤销"
-            title="撤销 (Ctrl+Z)"
+            title={key_title("undo", "撤销")}
             on_click={() => editor.chain().focus().undo().run()}
           />
           <ToolbarButton
             editor={editor}
             label="重做"
-            title="重做 (Ctrl+Shift+Z)"
+            title={key_title("redo", "重做")}
             on_click={() => editor.chain().focus().redo().run()}
           />
         </div>
@@ -339,21 +529,21 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
           <ToolbarButton
             editor={editor}
             label="H1"
-            title="一级标题 (Ctrl+Alt+1)"
+            title={key_title("heading1", "一级标题")}
             active={editor.isActive("heading", { level: 1 })}
             on_click={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}
           />
           <ToolbarButton
             editor={editor}
             label="H2"
-            title="二级标题 (Ctrl+Alt+2)"
+            title={key_title("heading2", "二级标题")}
             active={editor.isActive("heading", { level: 2 })}
             on_click={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
           />
           <ToolbarButton
             editor={editor}
             label="H3"
-            title="三级标题 (Ctrl+Alt+3)"
+            title={key_title("heading3", "三级标题")}
             active={editor.isActive("heading", { level: 3 })}
             on_click={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
           />
@@ -362,56 +552,56 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
           <ToolbarButton
             editor={editor}
             label="加粗"
-            title="加粗 (Ctrl+B)"
+            title={key_title("bold", "加粗")}
             active={editor.isActive("bold")}
             on_click={() => editor.chain().focus().toggleBold().run()}
           />
           <ToolbarButton
             editor={editor}
             label="斜体"
-            title="斜体 (Ctrl+I)"
+            title={key_title("italic", "斜体")}
             active={editor.isActive("italic")}
             on_click={() => editor.chain().focus().toggleItalic().run()}
           />
           <ToolbarButton
             editor={editor}
             label="下划线"
-            title="下划线 (Ctrl+U)"
+            title={key_title("underline", "下划线")}
             active={editor.isActive("underline")}
             on_click={() => editor.chain().focus().toggleUnderline().run()}
           />
           <ToolbarButton
             editor={editor}
             label="删除线"
-            title="删除线 (Ctrl+Shift+S)"
+            title={key_title("strike", "删除线")}
             active={editor.isActive("strike")}
             on_click={() => editor.chain().focus().toggleStrike().run()}
           />
           <ToolbarButton
             editor={editor}
             label="高亮"
-            title="文本高亮 (Ctrl+Shift+H)"
+            title={key_title("highlight", "文本高亮")}
             active={editor.isActive("highlight")}
             on_click={() => editor.chain().focus().toggleHighlight().run()}
           />
           <ToolbarButton
             editor={editor}
             label="行内代码"
-            title="行内代码 (Ctrl+E)"
+            title={key_title("inlineCode", "行内代码")}
             active={editor.isActive("code")}
             on_click={() => editor.chain().focus().toggleCode().run()}
           />
           <ToolbarButton
             editor={editor}
             label="链接"
-            title="插入或编辑链接"
+            title={key_title("link", "插入或编辑链接")}
             active={editor.isActive("link")}
             on_click={handle_link}
           />
           <ToolbarButton
             editor={editor}
             label="清除格式"
-            title="清除选中内容的全部格式与块样式"
+            title={key_title("clearFormat", "清除选中内容的全部格式与块样式")}
             on_click={() => editor.chain().focus().unsetAllMarks().clearNodes().run()}
           />
         </div>
@@ -419,35 +609,35 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
           <ToolbarButton
             editor={editor}
             label="无序列表"
-            title="无序列表 (Ctrl+Shift+8)"
+            title={key_title("bulletList", "无序列表")}
             active={editor.isActive("bulletList")}
             on_click={() => editor.chain().focus().toggleBulletList().run()}
           />
           <ToolbarButton
             editor={editor}
             label="有序列表"
-            title="有序列表 (Ctrl+Shift+7)"
+            title={key_title("orderedList", "有序列表")}
             active={editor.isActive("orderedList")}
             on_click={() => editor.chain().focus().toggleOrderedList().run()}
           />
           <ToolbarButton
             editor={editor}
             label="引用"
-            title="引用 (Ctrl+Shift+B)"
+            title={key_title("blockquote", "引用")}
             active={editor.isActive("blockquote")}
             on_click={() => editor.chain().focus().toggleBlockquote().run()}
           />
           <ToolbarButton
             editor={editor}
             label="代码块"
-            title="代码块 (Ctrl+Alt+C)"
+            title={key_title("codeBlock", "代码块")}
             active={editor.isActive("codeBlock")}
             on_click={() => editor.chain().focus().toggleCodeBlock().run()}
           />
           <ToolbarButton
             editor={editor}
             label="分隔线"
-            title="插入分隔线"
+            title={key_title("horizontalRule", "插入分隔线")}
             on_click={() => editor.chain().focus().setHorizontalRule().run()}
           />
         </div>
@@ -455,20 +645,26 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
           <ToolbarButton
             editor={editor}
             label="快捷词"
-            title="打开快捷词列表，点击即可快速插入预定义内容"
+            title={key_title("shortcutWords", "打开快捷词列表，点击即可快速插入预定义内容")}
             active={shortcut_picker_open}
             on_click={() => set_shortcut_picker_open((value) => !value)}
           />
           <ToolbarButton
             editor={editor}
+            label={inserting_gallery ? "导入图片中…" : "图集"}
+            title={key_title("insertGallery", "选择多张本地图片插入图集，支持九宫格/列表/滑动展示")}
+            on_click={() => void handle_insert_gallery()}
+          />
+          <ToolbarButton
+            editor={editor}
             label={attaching ? "导入中…" : "插入附件"}
-            title="从本地选择源码/音频/视频等文件，拷贝入库并插入文档"
+            title={key_title("insertAttachment", "从本地选择源码/音频/视频等文件，拷贝入库并插入文档")}
             on_click={() => void handle_attach()}
           />
           <ToolbarButton
             editor={editor}
             label="加密文本"
-            title="将选中的文本加密加锁（需设置独立密码）"
+            title={key_title("encryptText", "将选中的文本加密加锁（需设置独立密码）")}
             on_click={handle_encrypt_click}
           />
         </div>
@@ -484,6 +680,7 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
       </div>
       )}
       {attach_error && <p className="editor-error">附件导入失败：{attach_error}</p>}
+      {gallery_error && <p className="editor-error">{gallery_error}</p>}
       {shortcut_picker_open && (
         <div className="shortcut-picker" role="region" aria-label="快捷词列表">
           <div className="shortcut-picker-head">
