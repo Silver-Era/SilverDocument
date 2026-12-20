@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { JSONContent } from "@tiptap/core";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -17,6 +17,12 @@ import {
 import { split_shortcut_lines } from "../../shared/utils/shortcut_words";
 import type { Keybinding, ProseMirrorDoc, ShortcutWord } from "../../shared/ipc/types";
 import { normalize_editor_content } from "./content_normalize";
+import {
+  EDITOR_VISIBLE_LINES_EVENT,
+  EDITOR_VISIBLE_LINES_STORAGE_KEY,
+  clamp_editor_visible_lines,
+  load_editor_visible_lines,
+} from "./editor_preferences";
 import { EDITOR_EXTENSIONS } from "./extensions";
 import { asset_to_gallery_image, is_image_asset } from "./gallery_utils";
 import { ShortcutWords } from "./shortcut_words_extension";
@@ -95,6 +101,8 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
   const [encrypting, set_encrypting] = useState(false);
   // 工具栏折叠状态（持久化到本地存储）
   const [toolbar_collapsed, set_toolbar_collapsed] = useState(load_toolbar_collapsed);
+  // 编辑模式下同时显示的正文行数（设置页可调）
+  const [visible_lines, set_visible_lines] = useState(load_editor_visible_lines);
   // 当前快捷键配置与查找映射
   const [keybindings, set_keybindings] = useState<Keybinding[]>(DEFAULT_KEYBINDINGS);
   const keybinding_map_ref = useRef(build_keybinding_map(DEFAULT_KEYBINDINGS));
@@ -105,6 +113,27 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
     () => new Map(keybindings.map((item) => [item.action, item.keys])),
     [keybindings],
   );
+
+  // 监听编辑行数设置变化（设置页调整后实时生效）
+  useEffect(() => {
+    function handle_custom(event: Event) {
+      const detail = (event as CustomEvent<number>).detail;
+      if (typeof detail === "number")
+        set_visible_lines(clamp_editor_visible_lines(detail));
+      else
+        set_visible_lines(load_editor_visible_lines());
+    }
+    function handle_storage(event: StorageEvent) {
+      if (event.key === EDITOR_VISIBLE_LINES_STORAGE_KEY)
+        set_visible_lines(load_editor_visible_lines());
+    }
+    window.addEventListener(EDITOR_VISIBLE_LINES_EVENT, handle_custom);
+    window.addEventListener("storage", handle_storage);
+    return () => {
+      window.removeEventListener(EDITOR_VISIBLE_LINES_EVENT, handle_custom);
+      window.removeEventListener("storage", handle_storage);
+    };
+  }, []);
 
   // 读取自定义快捷键配置（读取失败时沿用默认键位）
   useEffect(() => {
@@ -484,7 +513,11 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
   };
 
   return (
-    <div className="rich-editor">
+    <div
+      className="rich-editor"
+      style={{ "--editor-visible-lines": visible_lines } as CSSProperties}
+      data-editor-visible-lines={visible_lines}
+    >
       {toolbar_collapsed ? (
         <div
           className="editor-toolbar editor-toolbar-collapsed"

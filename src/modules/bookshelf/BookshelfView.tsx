@@ -73,6 +73,8 @@ type NodeDrop = { kind: "directory" | "document"; id: string; position: DropPosi
 interface BookshelfViewProps {
   focus?: { book_id: string; directory_id?: string; document_id?: string } | null;
   on_focus_consumed?: () => void;
+  // 初始定位的真实书架 ID（由书房层板进入独立书架时使用）
+  initial_shelf_id?: string | null;
 }
 
 interface NodeItemProps {
@@ -246,7 +248,11 @@ function compute_node_position(
 }
 
 // 书架视图：平级书籍拖拽排序 + 书籍内目录/文档树拖拽排序
-export default function BookshelfView({ focus, on_focus_consumed }: BookshelfViewProps) {
+export default function BookshelfView({
+  focus,
+  on_focus_consumed,
+  initial_shelf_id = null,
+}: BookshelfViewProps) {
   // 书籍列表（含已上架与未上架）
   const [books, set_books] = useState<Book[]>([]);
   // 书架列表
@@ -390,12 +396,14 @@ export default function BookshelfView({ focus, on_focus_consumed }: BookshelfVie
     try {
       const list = await shelf_list();
       set_shelves(list);
-      // 保持当前选中书架，不存在时回落到第一项
-      set_selected_shelf_id((previous) =>
-        previous && list.some((shelf) => shelf.id === previous)
-          ? previous
-          : (list[0]?.id ?? null),
-      );
+      // 保持当前选中书架，其次使用初始指定书架，最后回落到第一项
+      set_selected_shelf_id((previous) => {
+        if (previous && list.some((shelf) => shelf.id === previous))
+          return previous;
+        if (initial_shelf_id && list.some((shelf) => shelf.id === initial_shelf_id))
+          return initial_shelf_id;
+        return list[0]?.id ?? null;
+      });
       return list;
     } catch (err) {
       set_error(parse_app_error(err).message);

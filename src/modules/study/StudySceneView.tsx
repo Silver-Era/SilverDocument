@@ -1,19 +1,24 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { book_list } from "../../shared/ipc/book";
 import { parse_app_error } from "../../shared/ipc/error";
-import type { Book } from "../../shared/ipc/types";
-import BookCover from "../bookshelf/BookCover";
+import { shelf_list } from "../../shared/ipc/shelf";
+import type { Book, Bookshelf } from "../../shared/ipc/types";
 import "./StudySceneView.css";
 
-// 场景可跳转的导航分区
-export type StudySceneSection = "bookshelf" | "notes" | "search" | "settings";
-
 interface StudySceneViewProps {
-  on_navigate: (section: StudySceneSection) => void;
-  on_open_book: (book_id: string) => void;
+  // 点击案头「书籍」：进入独立新建书籍界面
+  on_new_book: () => void;
+  // 点击 A4 纸：创建小记并进入独立小记界面
+  on_create_note: () => void | Promise<void>;
+  // 点击人物关星采：进入独立设置界面
+  on_open_settings: () => void;
+  // 点击书架/层板：进入独立书架界面（可指定真实书架）
+  on_open_bookshelf: (shelf_id: string | null) => void;
+  // 点击木门：切换回经典界面
+  on_switch_classic: () => void;
 }
 
-// 书架层板几何（按概念图 2720×1530 实测换算为百分比）
+// 书架层板几何（按书房背景实测换算为百分比）
 interface ShelfRowGeometry {
   top: number;
   height: number;
@@ -28,38 +33,42 @@ const SHELF_ROWS: ShelfRowGeometry[] = [
 ];
 const SHELF_INNER_LEFT = "74.1%";
 const SHELF_INNER_WIDTH = "14.75%";
-const SLOTS_PER_ROW = 10;
-const MAX_SHELF_BOOKS = SHELF_ROWS.length * SLOTS_PER_ROW;
+// 每次切换固定切换五层（每页对应 5 个真实书架）
+const SHELVES_PER_PAGE = SHELF_ROWS.length;
 
-// 热点矩形样式
-interface HotspotRect {
-  left: string;
-  top: string;
-  width: string;
-  height: string;
+// 热点区域样式
+function rect_style(left: string, top: string, width: string, height: string): CSSProperties {
+  return { left, top, width, height };
 }
 
-function rect_style(rect: HotspotRect): CSSProperties {
-  return rect;
-}
-
-// 书房场景界面：以概念图为底图，各物件绑定应用功能，右侧空书架摆放用户书籍
-export default function StudySceneView({ on_navigate, on_open_book }: StudySceneViewProps) {
-  const [books, setBooks] = useState<Book[]>([]);
+// 书房独立场景界面：全屏背景 + 提示文字热点 + 每层对应真实书架的书架陈列
+export default function StudySceneView({
+  on_new_book,
+  on_create_note,
+  on_open_settings,
+  on_open_bookshelf,
+  on_switch_classic,
+}: StudySceneViewProps) {
+  const [books, set_books] = useState<Book[]>([]);
+  const [shelves, set_shelves] = useState<Bookshelf[]>([]);
   const [load_error, set_load_error] = useState<string | null>(null);
-  const [show_hotspots, set_show_hotspots] = useState(true);
-  const [lights_on, set_lights_on] = useState(true);
+  const [note_error, set_note_error] = useState<string | null>(null);
+  const [creating_note, set_creating_note] = useState(false);
+  const [show_labels, set_show_labels] = useState(true);
   const [image_loaded, set_image_loaded] = useState(false);
+  // 当前书架页（每页固定 5 层，一次性切换五层）
+  const [shelf_page, set_shelf_page] = useState(0);
 
-  // 读取用户创建的书籍用于摆放到书架
+  // 读取真实书架与书籍列表
   useEffect(() => {
     let cancelled = false;
-    book_list()
-      .then((list) => {
-        if (!cancelled) {
-          setBooks(list);
-          set_load_error(null);
-        }
+    Promise.all([shelf_list(), book_list()])
+      .then(([shelf_list_data, book_list_data]) => {
+        if (cancelled)
+          return;
+        set_shelves(shelf_list_data);
+        set_books(book_list_data);
+        set_load_error(null);
       })
       .catch((err) => {
         if (!cancelled)
@@ -70,15 +79,54 @@ export default function StudySceneView({ on_navigate, on_open_book }: StudyScene
     };
   }, []);
 
-  // 按层板切分书籍，每层最多 10 本
-  const shelf_rows = useMemo(() => {
-    const visible = books.slice(0, MAX_SHELF_BOOKS);
-    return SHELF_ROWS.map((_, row_index) =>
-      visible.slice(row_index * SLOTS_PER_ROW, (row_index + 1) * SLOTS_PER_ROW),
-    );
+  // 总页数与当前页收敛
+  const total_pages = Math.max(1, Math.ceil(shelves.length / SHELVES_PER_PAGE));
+  useEffect(() => {
+    if (shelf_page >= total_pages)
+      set_shelf_page(total_pages - 1);
+  }, [shelf_page, total_pages]);
+
+  // 每层对应一个真实书架（只展示当前页的 5 个书架）
+  const page_shelves = useMemo(() => {
+    const start = shelf_page * SHELVES_PER_PAGE;
+    const visible = shelves.slice(start, start + SHELVES_PER_PAGE);
+    return SHELF_ROWS.map((_, index) => visible[index] ?? null);
+  }, [shelves, shelf_page]);
+
+  // 真实书架 ID → 书籍数量
+  const book_counts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const book of books) {
+      if (book.shelf_id)
+        counts[book.shelf_id] = (counts[book.shelf_id] ?? 0) + 1;
+    }
+    return counts;
   }, [books]);
-  const visible_count = Math.min(books.length, MAX_SHELF_BOOKS);
-  const overflow_count = Math.max(0, books.length - MAX_SHELF_BOOKS);
+
+  // 切换上一组/下一组真实书架（固定一次性切换五层）
+  function switch_shelf_page(direction: -1 | 1) {
+    if (total_pages <= 1)
+      return;
+    set_shelf_page((previous) => (previous + direction + total_pages) % total_pages);
+  }
+
+  // 触发小记创建并进入独立小记界面
+  async function handle_create_note() {
+    if (creating_note)
+      return;
+    set_creating_note(true);
+    set_note_error(null);
+    try {
+      await on_create_note();
+    } catch (err) {
+      set_note_error(parse_app_error(err).message);
+    } finally {
+      set_creating_note(false);
+    }
+  }
+
+  const page_start = shelf_page * SHELVES_PER_PAGE + 1;
+  const page_end = Math.min(shelves.length, (shelf_page + 1) * SHELVES_PER_PAGE);
 
   return (
     <section className="study-scene-view" data-study-scene="true">
@@ -86,32 +134,34 @@ export default function StudySceneView({ on_navigate, on_open_book }: StudyScene
         <div className="study-toolbar-title">
           <span className="study-toolbar-kicker">白银纪元 · 书房</span>
           <span className="study-toolbar-desc">
-            点击场景物件进入对应界面 · 右侧书架已摆放 {books.length} 本你的书籍
-            {overflow_count > 0 ? `（展示前 ${MAX_SHELF_BOOKS} 本，另有 ${overflow_count} 本）` : ""}
+            独立书房区域 · {shelves.length > 0
+              ? `共 ${shelves.length} 个书架，当前展示第 ${page_start}–${page_end} 个`
+              : "暂无真实书架"}
           </span>
         </div>
         <div className="study-toolbar-actions">
           <button
             type="button"
             className="study-toolbar-button"
-            onClick={() => set_show_hotspots((value) => !value)}
+            onClick={() => set_show_labels((value) => !value)}
           >
-            {show_hotspots ? "隐藏热点" : "显示热点"}
+            {show_labels ? "隐藏提示" : "显示提示"}
           </button>
           <button
             type="button"
             className="study-toolbar-button"
-            onClick={() => on_navigate("bookshelf")}
+            onClick={on_switch_classic}
           >
-            返回经典书架
+            经典界面
           </button>
         </div>
       </header>
 
-      {load_error && <p className="view-error">读取书籍失败：{load_error}</p>}
+      {load_error && <p className="view-error">读取书架失败：{load_error}</p>}
+      {note_error && <p className="view-error">创建小记失败：{note_error}</p>}
 
       <div className="study-scene-stage">
-        <div className="study-scene-frame" data-lights={lights_on ? "on" : "off"}>
+        <div className="study-scene-frame">
           <img
             className="study-scene-image"
             src="/study_room_concept.png"
@@ -121,138 +171,150 @@ export default function StudySceneView({ on_navigate, on_open_book }: StudyScene
           />
           {!image_loaded && <div className="study-scene-loading">正在展开书房场景…</div>}
 
-          {/* 关灯氛围叠层 */}
-          {!lights_on && <div className="study-scene-lights-off" aria-hidden="true" />}
+          {/* 仅显示提示文字、不显示范围框的物件层 */}
+          <div className={`study-scene-objects${show_labels ? "" : " study-scene-objects-quiet"}`}>
+            {/* 窗户：不绑定功能，仅保留提示文字 */}
+            <span
+              className="study-object-label-static"
+              style={{ left: "14.5%", top: "58%" }}
+            >
+              窗户
+            </span>
 
-          {/* 场景物件热点 */}
-          <div className={`study-hotspots${show_hotspots ? "" : " study-hotspots-hidden"}`}>
+            {/* 吊灯：不绑定功能，仅保留提示文字 */}
+            <span
+              className="study-object-label-static"
+              style={{ left: "57.8%", top: "23%" }}
+            >
+              吊灯
+            </span>
+
+            {/* 书籍（案头叠书）：新建书籍 */}
             <button
               type="button"
-              className="study-hotspot study-hotspot-window"
-              style={rect_style({ left: "6.0%", top: "0.5%", width: "18.5%", height: "64%" })}
-              aria-label="窗户：进入搜索界面"
-              title="窗外世界 · 打开搜索"
-              onClick={() => on_navigate("search")}
+              className="study-hotspot study-hotspot-books"
+              style={rect_style("16.0%", "48.8%", "11.0%", "15.0%")}
+              aria-label="书籍：新建书籍"
+              title="书籍 · 新建书籍"
+              onClick={on_new_book}
             >
-              <span className="study-hotspot-label">窗户 · 搜索</span>
+              <span className="study-hotspot-label">书籍 · 新建书籍</span>
             </button>
 
+            {/* A4纸：创建小记 */}
             <button
               type="button"
-              className="study-hotspot study-hotspot-door"
-              style={rect_style({ left: "30.2%", top: "22.8%", width: "15.4%", height: "38.5%" })}
-              aria-label="木门：进入设置界面"
-              title="书房之门 · 文档库与偏好设置"
-              onClick={() => on_navigate("settings")}
-            >
-              <span className="study-hotspot-label">木门 · 设置</span>
-            </button>
-
-            <button
-              type="button"
-              className={`study-hotspot study-hotspot-chandelier${lights_on ? " study-hotspot-active" : ""}`}
-              style={rect_style({ left: "50.6%", top: "0%", width: "14.5%", height: "23.5%" })}
-              aria-label={lights_on ? "吊灯：关闭书房灯光" : "吊灯：打开书房灯光"}
-              title={lights_on ? "点击关灯" : "点击开灯"}
-              onClick={() => set_lights_on((value) => !value)}
+              className="study-hotspot study-hotspot-paper"
+              style={rect_style("36.6%", "55.8%", "16.8%", "11.2%")}
+              aria-label="A4纸：新建小记"
+              title="A4纸 · 新建小记"
+              disabled={creating_note}
+              onClick={() => void handle_create_note()}
             >
               <span className="study-hotspot-label">
-                吊灯 · {lights_on ? "关灯" : "开灯"}
+                {creating_note ? "正在创建小记…" : "A4纸 · 新建小记"}
               </span>
             </button>
 
-            <button
-              type="button"
-              className="study-hotspot study-hotspot-desk"
-              style={rect_style({ left: "36.8%", top: "55.2%", width: "18.8%", height: "13.8%" })}
-              aria-label="书桌纸笔：进入小记界面"
-              title="坐到书桌前 · 打开小记"
-              onClick={() => on_navigate("notes")}
-            >
-              <span className="study-hotspot-label">书桌纸笔 · 小记</span>
-            </button>
-
-            <button
-              type="button"
-              className="study-hotspot study-hotspot-book-stack"
-              style={rect_style({ left: "16.0%", top: "48.8%", width: "11.0%", height: "15.0%" })}
-              aria-label="叠放的书籍：进入书架界面"
-              title="案头藏书 · 打开书架"
-              onClick={() => on_navigate("bookshelf")}
-            >
-              <span className="study-hotspot-label">叠书 · 书架</span>
-            </button>
-
+            {/* 人物关星采：设置 */}
             <button
               type="button"
               className="study-hotspot study-hotspot-character"
-              style={rect_style({ left: "52.6%", top: "27.5%", width: "18.2%", height: "67.5%" })}
-              aria-label="书写中的小纪：进入小记界面"
-              title="正在书写的小纪 · 打开小记"
-              onClick={() => on_navigate("notes")}
+              style={rect_style("52.6%", "27.5%", "18.2%", "67.5%")}
+              aria-label="关星采：进入设置"
+              title="关星采 · 设置"
+              onClick={on_open_settings}
             >
-              <span className="study-hotspot-label">小纪 · 小记</span>
+              <span className="study-hotspot-label">关星采 · 设置</span>
             </button>
 
+            {/* 木门：切换经典界面 */}
+            <button
+              type="button"
+              className="study-hotspot study-hotspot-door"
+              style={rect_style("30.2%", "22.8%", "15.4%", "38.5%")}
+              aria-label="木门：切换经典界面"
+              title="木门 · 切换经典界面"
+              onClick={on_switch_classic}
+            >
+              <span className="study-hotspot-label">木门 · 经典界面</span>
+            </button>
+
+            {/* 书架空白区域：进入书架界面 */}
             <button
               type="button"
               className="study-hotspot study-hotspot-bookshelf"
-              style={rect_style({ left: "71.8%", top: "21.6%", width: "18.9%", height: "62.8%" })}
-              aria-label="空书架：进入书架界面"
-              title="我的书架 · 点击空白处进入书架，点击书脊打开书籍"
-              onClick={() => on_navigate("bookshelf")}
+              style={rect_style("71.8%", "21.6%", "18.9%", "62.8%")}
+              aria-label="书架：进入书架"
+              title="书架 · 查看书架"
+              onClick={() => on_open_bookshelf(null)}
             >
-              <span className="study-hotspot-label">
-                书架 · {books.length > 0 ? `${books.length} 本藏书` : "空书架"}
-              </span>
+              <span className="study-hotspot-label">书架 · 查看书架</span>
             </button>
           </div>
 
-          {/* 书架层板上动态摆放用户创建的书籍 */}
-          <div className="study-shelf-layer" aria-label="书架上的用户书籍">
-            {visible_count === 0 ? (
-              <div className="study-shelf-empty-note">
-                空书架 · 等待你的第一本书
-              </div>
-            ) : (
-              shelf_rows.map((row_books, row_index) => (
-                <div
-                  key={`shelf-row-${row_index}`}
-                  className="study-shelf-row"
-                  data-shelf-row={row_index + 1}
+          {/* 书架五层与真实书架一一对应，层板按钮位于背景热点之上 */}
+          <div className="study-shelf-layer" aria-label="书架层板与真实书架对应">
+            {SHELF_ROWS.map((row, row_index) => {
+              const shelf = page_shelves[row_index];
+              const book_count = shelf ? (book_counts[shelf.id] ?? 0) : 0;
+              const label = shelf
+                ? `${shelf.name} · ${book_count} 本`
+                : "空位 · 暂无书架";
+              return (
+                <button
+                  key={`shelf-slot-${row_index}`}
+                  type="button"
+                  className={`study-shelf-slot${shelf ? "" : " study-shelf-slot-empty"}`}
+                  data-shelf-layer={row_index + 1}
+                  data-shelf-id={shelf?.id ?? ""}
+                  data-shelf-name={shelf?.name ?? ""}
                   style={{
-                    top: `${SHELF_ROWS[row_index].top}%`,
-                    height: `${SHELF_ROWS[row_index].height}%`,
+                    top: `${row.top}%`,
+                    height: `${row.height}%`,
                     left: SHELF_INNER_LEFT,
                     width: SHELF_INNER_WIDTH,
                   }}
+                  title={shelf
+                    ? `打开真实书架《${shelf.name}》（${book_count} 本）`
+                    : "该层暂无对应书架，点击进入书架管理"}
+                  aria-label={shelf ? `书架层板 ${row_index + 1}：${shelf.name}` : `书架层板 ${row_index + 1}：空位`}
+                  onClick={() => on_open_bookshelf(shelf?.id ?? null)}
                 >
-                  {row_books.map((book, book_index) => {
-                    const global_index = row_index * SLOTS_PER_ROW + book_index;
-                    // 让书脊高度略有变化，贴近真实书架
-                    const height_percent = 84 + ((global_index * 7) % 10);
-                    return (
-                      <button
-                        key={book.id}
-                        type="button"
-                        className="study-shelf-book"
-                        data-scene-book-id={book.id}
-                        title={`打开《${book.name}》`}
-                        aria-label={`打开书籍《${book.name}》`}
-                        style={{ height: `${height_percent}%`, aspectRatio: "1 / 5" }}
-                        onClick={() => on_open_book(book.id)}
-                      >
-                        <BookCover book={book} side="spine" />
-                      </button>
-                    );
-                  })}
-                </div>
-              ))
-            )}
+                  <span className="study-shelf-slot-label">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 书架下方左右切换按钮：每页固定一次性切换五层 */}
+          <div className="study-shelf-pager" data-shelf-pager="true">
+            <button
+              type="button"
+              className="study-shelf-pager-button"
+              title="上一组书架（同时切换五层）"
+              aria-label="上一组书架，同时切换五层"
+              disabled={total_pages <= 1}
+              onClick={() => switch_shelf_page(-1)}
+            >
+              ‹
+            </button>
+            <span className="study-shelf-pager-page">
+              {shelf_page + 1} / {total_pages}
+            </span>
+            <button
+              type="button"
+              className="study-shelf-pager-button"
+              title="下一组书架（同时切换五层）"
+              aria-label="下一组书架，同时切换五层"
+              disabled={total_pages <= 1}
+              onClick={() => switch_shelf_page(1)}
+            >
+              ›
+            </button>
           </div>
         </div>
       </div>
     </section>
   );
 }
-

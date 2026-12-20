@@ -435,10 +435,11 @@
   min-height: 0;
   height: auto;
   gap: 4px;
+  overflow: auto;
 }
 
 .node-detail-panel .document-detail > .document-editor {
-  flex: 1;
+  flex: 1 0 auto;
   min-height: 0;
   height: auto;
 }

@@ -34,7 +34,7 @@
 .note-editor-panel {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: auto;
 }
 
 .notes-list {

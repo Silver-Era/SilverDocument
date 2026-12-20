@@ -1,0 +1,76 @@
+.standalone-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 10px 14px 12px;
+  box-sizing: border-box;
+  background:
+    radial-gradient(circle at 12% 0%, rgba(61, 107, 154, 0.07), transparent 36%),
+    var(--color-bg, #f4f1eb);
+  overflow: hidden;
+}
+
+.standalone-header {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 12px;
+  margin-bottom: 8px;
+  padding: 2px 2px 6px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.standalone-back {
+  flex-shrink: 0;
+  padding: 5px 11px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  color: var(--color-accent);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.standalone-back:hover {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.standalone-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.standalone-title h1 {
+  margin: 0;
+  font-size: 15px;
+  letter-spacing: 0.02em;
+}
+
+.standalone-title p {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.standalone-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.standalone-content > .bookshelf-view,
+.standalone-content > .notes-view,
+.standalone-content > .settings-panel,
+.standalone-content > .new-book-page {
+  flex: 1;
+  min-height: 0;
+}

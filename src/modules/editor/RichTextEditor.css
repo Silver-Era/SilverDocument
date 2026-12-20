@@ -1,9 +1,13 @@
 .rich-editor {
   /* 文档底部留白上限：保证滚动到底部时下方仍有充足空白编辑空间 */
   --editor-bottom-space: clamp(280px, 50vh, 640px);
+  /* 同时显示的正文行数（由设置页偏好动态覆盖） */
+  --editor-visible-lines: 12;
+  --editor-line-px: 27px;
+  --editor-visible-height: calc(var(--editor-visible-lines) * var(--editor-line-px) + 12px);
   display: flex;
   flex-direction: column;
-  flex: 1;
+  flex: 1 0 auto;
   height: auto;
   min-height: 0;
 }
@@ -99,12 +103,16 @@
 }
 
 .editor-content-host {
-  flex: 1;
-  min-height: 0;
+  /* 固定按设置行数展示正文视野，超出后才在编辑区内滚动 */
+  flex: 0 0 auto;
+  height: var(--editor-visible-height);
+  min-height: var(--editor-visible-height);
   overflow-y: auto;
   padding: 2px 2px 0;
   overscroll-behavior: contain;
-  scroll-padding-bottom: var(--editor-bottom-space);
+  /* 固定行数视野下使用较小滚动内边距，避免输入数行即触发光标自动滚屏 */
+  scroll-padding-bottom: 8px;
+  box-sizing: border-box;
 }
 
 .rich-editor-content {
