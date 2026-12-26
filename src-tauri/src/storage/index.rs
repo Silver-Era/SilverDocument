@@ -1,3 +1,4 @@
+use crate::domain::content::{count_content, is_hypertext_content};
 use crate::domain::model::{AssetMeta, Book, Bookshelf, Directory, Document, Note};
 use crate::domain::validation::validate_hash;
 use crate::infra::error::AppError;
@@ -10,7 +11,7 @@ use std::fs;
 use std::path::Path;
 
 // 索引结构版本
-pub const INDEX_SCHEMA_VERSION: u32 = 4;
+pub const INDEX_SCHEMA_VERSION: u32 = 5;
 
 // 元数据键名
 const META_INDEX_SCHEMA_VERSION: &str = "index_schema_version";
@@ -38,6 +39,21 @@ pub struct SearchRecord {
     pub snippet: String,
     pub book_id: Option<String>,
     pub updated_at: String,
+}
+
+// 文档索引记录（含摘要、字数统计与超文本标记，避免读取正文）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexedDocument {
+    pub id: String,
+    pub book_id: String,
+    pub directory_id: Option<String>,
+    pub title: String,
+    pub sort_order: i64,
+    pub created_at: String,
+    pub updated_at: String,
+    pub word_count: u64,
+    pub char_count: u64,
+    pub is_hypertext: bool,
 }
 
 // SQLite 派生索引存储
@@ -75,7 +91,10 @@ impl IndexStore {
         self.initialize_schema()?;
         let stored_version = self.meta_get(META_INDEX_SCHEMA_VERSION)?;
         let documents_ready = self.table_has_column("documents", "content_text")?
-            && self.table_has_column("documents", "directory_id")?;
+            && self.table_has_column("documents", "directory_id")?
+            && self.table_has_column("documents", "word_count")?
+            && self.table_has_column("documents", "char_count")?
+            && self.table_has_column("documents", "is_hypertext")?;
         let notes_ready = self.table_has_column("notes", "content_text")?;
         let shelves_ready = self.table_exists("shelves")?
             && self.table_has_column("books", "shelf_id")?;
@@ -198,6 +217,9 @@ impl IndexStore {
                     title TEXT NOT NULL,
                     content_text TEXT NOT NULL DEFAULT '',
                     sort_order INTEGER NOT NULL DEFAULT 0,
+                    word_count INTEGER NOT NULL DEFAULT 0,
+                    char_count INTEGER NOT NULL DEFAULT 0,
+                    is_hypertext INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
@@ -610,6 +632,44 @@ impl IndexStore {
             .map_err(db_err)
     }
 
+    // 按书籍列出文档索引记录（按排序值与 ID 升序）
+    pub fn list_indexed_documents(&self, book_id: &str) -> Result<Vec<IndexedDocument>, AppError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, book_id, directory_id, title, sort_order, created_at, updated_at,
+                        word_count, char_count, is_hypertext
+                 FROM documents
+                 WHERE book_id = ?1
+                 ORDER BY sort_order ASC, id ASC",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map(params![book_id], |row| {
+                let word_count: i64 = row.get(7)?;
+                let char_count: i64 = row.get(8)?;
+                let is_hypertext: i64 = row.get(9)?;
+                Ok(IndexedDocument {
+                    id: row.get(0)?,
+                    book_id: row.get(1)?,
+                    directory_id: row.get(2)?,
+                    title: row.get(3)?,
+                    sort_order: row.get(4)?,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                    word_count: word_count.max(0) as u64,
+                    char_count: char_count.max(0) as u64,
+                    is_hypertext: is_hypertext != 0,
+                })
+            })
+            .map_err(db_err)?;
+        let mut documents = Vec::new();
+        for row in rows {
+            documents.push(row.map_err(db_err)?);
+        }
+        Ok(documents)
+    }
+
     // 全文检索书籍名称/简介、文档标题/正文、小记标题/正文
     pub fn search(&self, keyword: &str, limit: usize) -> Result<Vec<SearchRecord>, AppError> {
         let pattern = format!("%{}%", escape_like(keyword));
@@ -826,15 +886,25 @@ fn insert_directory_in_tx(tx: &Transaction<'_>, directory: &Directory) -> Result
 
 // 在事务中写入文档索引及附件引用
 fn upsert_document_in_tx(tx: &Transaction<'_>, document: &Document) -> Result<(), AppError> {
+    // 同步计算字数与超文本标记，供列表与统计直接查询
+    let stats = count_content(&document.content);
+    let is_hypertext = if is_hypertext_content(&document.content) {
+        1i64
+    } else {
+        0i64
+    };
     tx.execute(
-        "INSERT INTO documents (id, book_id, directory_id, title, content_text, sort_order, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        "INSERT INTO documents (id, book_id, directory_id, title, content_text, sort_order, word_count, char_count, is_hypertext, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
          ON CONFLICT(id) DO UPDATE SET
             book_id = excluded.book_id,
             directory_id = excluded.directory_id,
             title = excluded.title,
             content_text = excluded.content_text,
             sort_order = excluded.sort_order,
+            word_count = excluded.word_count,
+            char_count = excluded.char_count,
+            is_hypertext = excluded.is_hypertext,
             created_at = excluded.created_at,
             updated_at = excluded.updated_at",
         params![
@@ -844,6 +914,9 @@ fn upsert_document_in_tx(tx: &Transaction<'_>, document: &Document) -> Result<()
             document.title,
             extract_plain_text(&document.content),
             document.sort_order,
+            stats.word_count as i64,
+            stats.char_count as i64,
+            is_hypertext,
             document.created_at,
             document.updated_at
         ],

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type DragEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { book_create, book_delete, book_list, book_move, book_shelve } from "../../shared/ipc/book";
 import {
   shelf_create,
@@ -71,6 +71,21 @@ import "./BookshelfView.css";
 type NodeSelection = { kind: "directory" | "document"; id: string };
 type DropPosition = "before" | "after" | "inside";
 type NodeDrop = { kind: "directory" | "document"; id: string; position: DropPosition };
+
+// 书籍封面预加载超时上限（毫秒），避免慢图长期阻塞目录就绪
+const COVER_PRELOAD_TIMEOUT_MS = 1200;
+
+// 书籍第一阶段缓存：目录与文档摘要
+interface BookPrimaryCache {
+  directories: DirectoryRecord[];
+  documents: DocumentSummary[];
+}
+
+// 书籍第二阶段缓存：书签与文件链
+interface BookSecondaryCache {
+  bookmarks?: Bookmark[];
+  file_chain?: FileChain;
+}
 
 interface BookshelfViewProps {
   focus?: { book_id: string; directory_id?: string; document_id?: string } | null;
@@ -249,19 +264,23 @@ function compute_node_position(
   return ratio < 0.5 ? "before" : "after";
 }
 
-// 预加载单张封面图片（加载完成或失败均视为完成）
-function preload_image(url: string): Promise<void> {
+// 预加载单张封面图片（加载完成、失败或超时均视为完成）
+function preload_image(url: string, timeout_ms: number): Promise<void> {
   if (!url)
     return Promise.resolve();
   return new Promise((resolve) => {
     const image = new Image();
     let settled = false;
+    let timer: number | null = null;
     const finish = () => {
       if (settled)
         return;
       settled = true;
+      if (timer !== null)
+        window.clearTimeout(timer);
       resolve();
     };
+    timer = window.setTimeout(finish, timeout_ms);
     image.onload = finish;
     image.onerror = finish;
     image.src = url;
@@ -270,8 +289,11 @@ function preload_image(url: string): Promise<void> {
   });
 }
 
-// 预加载书籍正面/背面/侧面自定义封面，全部完成后返回
-function preload_book_covers(book: Book | null): Promise<void> {
+// 预加载书籍正面/背面/侧面自定义封面，全部完成或超时后返回
+function preload_book_covers(
+  book: Book | null,
+  timeout_ms = COVER_PRELOAD_TIMEOUT_MS,
+): Promise<void> {
   if (!book)
     return Promise.resolve();
   const urls = (["front", "back", "spine"] as const)
@@ -280,7 +302,7 @@ function preload_book_covers(book: Book | null): Promise<void> {
       return hash ? build_asset_url(hash) : "";
     })
     .filter((url) => url.length > 0);
-  return Promise.all(urls.map((url) => preload_image(url))).then(() => undefined);
+  return Promise.all(urls.map((url) => preload_image(url, timeout_ms))).then(() => undefined);
 }
 
 // 书架视图：平级书籍拖拽排序 + 书籍内目录/文档树拖拽排序
@@ -311,8 +333,10 @@ export default function BookshelfView({
   const [documents, set_documents] = useState<DocumentSummary[]>([]);
   // 当前书籍第一阶段加载状态（封面与目录优先加载）
   const [book_primary_loading, set_book_primary_loading] = useState(false);
-  // 当前书籍封面与目录是否已完全加载（就绪后再加载文档正文与其他资源）
-  const [book_primary_ready, set_book_primary_ready] = useState(false);
+  // 已完成封面与目录加载的书籍 ID（就绪后再加载文档正文与其他资源）
+  const [book_primary_book_id, set_book_primary_book_id] = useState<string | null>(null);
+  // 当前选中书籍的封面与目录是否已完全加载
+  const book_primary_ready = selected_book_id !== null && book_primary_book_id === selected_book_id;
   // 当前书籍的书签定义
   const [bookmarks, set_bookmarks] = useState<Bookmark[]>([]);
   // 当前书籍的文件链
@@ -357,6 +381,13 @@ export default function BookshelfView({
   const [show_tree_panel, set_show_tree_panel] = useState(true);
   // 是否展开新建目录/文档输入区
   const [show_tree_creator, set_show_tree_creator] = useState(false);
+  // 按书籍缓存已加载数据，减少重复切换书籍的请求与等待
+  const primary_cache_ref = useRef(new Map<string, BookPrimaryCache>());
+  const secondary_cache_ref = useRef(new Map<string, BookSecondaryCache>());
+  const stats_cache_ref = useRef(new Map<string, BookStats>());
+  // 当前选中书籍 ID 引用，用于异步回调判断是否仍为当前书籍
+  const selected_book_id_ref = useRef<string | null>(null);
+  selected_book_id_ref.current = selected_book_id;
 
   // 构建目录与文档混合树
   const tree = useMemo(() => build_book_tree(directories, documents), [directories, documents]);
@@ -451,13 +482,27 @@ export default function BookshelfView({
     }
   }
 
+  // 更新第二阶段缓存中的指定字段
+  function update_secondary_cache(
+    book_id: string,
+    patch: Partial<BookSecondaryCache>,
+  ) {
+    const previous = secondary_cache_ref.current.get(book_id) ?? {};
+    secondary_cache_ref.current.set(book_id, { ...previous, ...patch });
+  }
+
   // 加载当前书籍的目录与文档
   async function refresh_book_content(book_id: string) {
     try {
       const [dirs, docs] = await Promise.all([directory_list(book_id), document_list(book_id)]);
-      set_directories(dirs);
-      set_documents(docs);
-      // 内容结构变化后刷新书籍统计
+      primary_cache_ref.current.set(book_id, { directories: dirs, documents: docs });
+      // 仅在仍为当前书籍时更新界面
+      if (selected_book_id_ref.current === book_id) {
+        set_directories(dirs);
+        set_documents(docs);
+      }
+      // 内容结构变化后使统计缓存失效并刷新书籍统计
+      stats_cache_ref.current.delete(book_id);
       set_stats_version((value) => value + 1);
     } catch (err) {
       set_error(parse_app_error(err).message);
@@ -466,12 +511,16 @@ export default function BookshelfView({
 
   // 加载当前书籍的书签定义
   async function refresh_bookmarks() {
-    if (!selected_book_id) {
+    const book_id = selected_book_id_ref.current;
+    if (!book_id) {
       set_bookmarks([]);
       return;
     }
     try {
-      set_bookmarks(await bookmark_list(selected_book_id));
+      const list = await bookmark_list(book_id);
+      update_secondary_cache(book_id, { bookmarks: list });
+      if (selected_book_id_ref.current === book_id)
+        set_bookmarks(list);
     } catch (err) {
       set_error(parse_app_error(err).message);
     }
@@ -479,15 +528,27 @@ export default function BookshelfView({
 
   // 加载当前书籍的文件链
   async function refresh_file_chain() {
-    if (!selected_book_id) {
+    const book_id = selected_book_id_ref.current;
+    if (!book_id) {
       set_file_chain(null);
       return;
     }
     try {
-      set_file_chain(await file_chain_get(selected_book_id));
+      const chain = await file_chain_get(book_id);
+      update_secondary_cache(book_id, { file_chain: chain });
+      if (selected_book_id_ref.current === book_id)
+        set_file_chain(chain);
     } catch (err) {
       set_error(parse_app_error(err).message);
     }
+  }
+
+  // 文件链面板更新后同步状态与缓存
+  function handle_chain_update(chain: FileChain) {
+    set_file_chain(chain);
+    const book_id = selected_book_id_ref.current;
+    if (book_id)
+      update_secondary_cache(book_id, { file_chain: chain });
   }
 
   useEffect(() => {
@@ -495,7 +556,7 @@ export default function BookshelfView({
     void load_shelves();
   }, []);
 
-  // 加载当前书籍字数统计（封面与目录就绪后再加载）
+  // 加载当前书籍字数统计（封面与目录就绪后，在浏览器空闲时加载）
   useEffect(() => {
     if (!selected_book_id) {
       set_book_stats(null);
@@ -503,18 +564,45 @@ export default function BookshelfView({
     }
     if (!book_primary_ready)
       return;
+    const book_id = selected_book_id;
+    const cached_stats = stats_cache_ref.current.get(book_id);
+    if (cached_stats) {
+      set_book_stats(cached_stats);
+      return;
+    }
     let cancelled = false;
-    stats_book(selected_book_id)
-      .then((stats) => {
-        if (!cancelled)
-          set_book_stats(stats);
-      })
-      .catch(() => {
-        if (!cancelled)
-          set_book_stats(null);
-      });
+    let idle_handle: number | null = null;
+    let idle_kind: "idle" | "timeout" = "timeout";
+    const idle_window = window as Window & {
+      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
+      cancelIdleCallback?: (handle: number) => void;
+    };
+    const run_stats = () => {
+      stats_book(book_id)
+        .then((stats) => {
+          stats_cache_ref.current.set(book_id, stats);
+          if (!cancelled && selected_book_id_ref.current === book_id)
+            set_book_stats(stats);
+        })
+        .catch(() => {
+          if (!cancelled && selected_book_id_ref.current === book_id)
+            set_book_stats(null);
+        });
+    };
+    if (typeof idle_window.requestIdleCallback === "function") {
+      idle_kind = "idle";
+      idle_handle = idle_window.requestIdleCallback(run_stats, { timeout: 600 });
+    } else {
+      idle_handle = window.setTimeout(run_stats, 0);
+    }
     return () => {
       cancelled = true;
+      if (idle_handle === null)
+        return;
+      if (idle_kind === "idle")
+        idle_window.cancelIdleCallback?.(idle_handle);
+      else
+        window.clearTimeout(idle_handle);
     };
   }, [selected_book_id, stats_version, book_primary_ready]);
 
@@ -525,42 +613,59 @@ export default function BookshelfView({
     set_selected_node(pending);
     set_loaded_document(null);
     set_doc_error(null);
-    // 切换书籍时先清空旧书籍内容，避免短暂显示上一本书的目录
-    set_directories([]);
-    set_documents([]);
     set_bookmarks([]);
     set_file_chain(null);
     set_book_stats(null);
-    set_book_primary_ready(false);
     set_book_primary_loading(false);
     // 切换书籍时恢复该书的目录折叠记忆
     set_expanded_map(
       selected_book_id ? load_expanded_map(window.localStorage, selected_book_id) : {},
     );
     if (!selected_book_id) {
+      set_directories([]);
+      set_documents([]);
+      set_book_primary_book_id(null);
       set_reading_open(false);
       return;
     }
+    const book_id = selected_book_id;
+    // 命中第一阶段缓存时直接呈现，无需等待网络
+    const cached_primary = primary_cache_ref.current.get(book_id);
+    if (cached_primary) {
+      set_directories(cached_primary.directories);
+      set_documents(cached_primary.documents);
+      set_book_primary_book_id(book_id);
+      const cached_secondary = secondary_cache_ref.current.get(book_id);
+      if (cached_secondary?.bookmarks !== undefined)
+        set_bookmarks(cached_secondary.bookmarks);
+      if (cached_secondary?.file_chain !== undefined)
+        set_file_chain(cached_secondary.file_chain);
+      const cached_stats = stats_cache_ref.current.get(book_id);
+      if (cached_stats)
+        set_book_stats(cached_stats);
+      return;
+    }
+    // 未命中缓存：清空旧书籍内容，避免短暂显示上一本书的目录
+    set_directories([]);
+    set_documents([]);
+    set_book_primary_book_id(null);
     let cancelled = false;
     set_book_primary_loading(true);
-    const target_book = books.find((book) => book.id === selected_book_id) ?? null;
+    const target_book = books.find((book) => book.id === book_id) ?? null;
     (async () => {
       try {
-        // 第一阶段：仅加载目录与文档摘要
-        const [dirs, docs] = await Promise.all([
-          directory_list(selected_book_id),
-          document_list(selected_book_id),
+        // 第一阶段：目录与文档摘要请求与封面预加载并行，封面预加载带超时上限
+        const [[dirs, docs]] = await Promise.all([
+          Promise.all([directory_list(book_id), document_list(book_id)]),
+          preload_book_covers(target_book, COVER_PRELOAD_TIMEOUT_MS),
         ]);
         if (cancelled)
           return;
+        primary_cache_ref.current.set(book_id, { directories: dirs, documents: docs });
         set_directories(dirs);
         set_documents(docs);
-        // 等待书籍封面图片全部加载完成（无自定义封面时立即完成）
-        await preload_book_covers(target_book);
-        if (cancelled)
-          return;
         // 封面与目录全部就绪，允许第二阶段加载文档正文与其他资源
-        set_book_primary_ready(true);
+        set_book_primary_book_id(book_id);
       } catch (err) {
         if (!cancelled)
           set_error(parse_app_error(err).message);
@@ -574,13 +679,24 @@ export default function BookshelfView({
     };
   }, [selected_book_id]);
 
-  // 第二阶段：封面与目录完全加载后再加载书签与文件链
+  // 第二阶段：封面与目录完全加载后再加载书签与文件链（命中缓存则直接使用）
   useEffect(() => {
     if (!selected_book_id || !book_primary_ready)
       return;
+    const book_id = selected_book_id;
+    const cached = secondary_cache_ref.current.get(book_id);
+    if (cached && cached.bookmarks !== undefined && cached.file_chain !== undefined) {
+      set_bookmarks(cached.bookmarks);
+      set_file_chain(cached.file_chain);
+      return;
+    }
     let cancelled = false;
-    Promise.all([bookmark_list(selected_book_id), file_chain_get(selected_book_id)])
+    Promise.all([bookmark_list(book_id), file_chain_get(book_id)])
       .then(([book_bookmarks, chain]) => {
+        secondary_cache_ref.current.set(book_id, {
+          bookmarks: book_bookmarks,
+          file_chain: chain,
+        });
         if (cancelled)
           return;
         set_bookmarks(book_bookmarks);
@@ -752,6 +868,10 @@ export default function BookshelfView({
     set_error(null);
     try {
       await book_delete(id);
+      // 清理被删除书籍的本地缓存
+      primary_cache_ref.current.delete(id);
+      secondary_cache_ref.current.delete(id);
+      stats_cache_ref.current.delete(id);
       if (selected_book_id === id) {
         set_selected_book_id(null);
         set_directories([]);
@@ -1447,7 +1567,7 @@ export default function BookshelfView({
                       book_id={selected_book.id}
                       documents={documents}
                       chain={file_chain}
-                      on_chain_update={set_file_chain}
+                      on_chain_update={handle_chain_update}
                       on_open_item={(index) => {
                         set_reading_index(index);
                         set_reading_open(true);
@@ -1637,7 +1757,23 @@ export default function BookshelfView({
                                   : item,
                               ),
                             );
-                            // 保存后刷新书籍与目录字数统计
+                            // 同步更新第一阶段缓存中的文档摘要
+                            const cached_book_id = selected_book_id_ref.current;
+                            if (cached_book_id) {
+                              const cached = primary_cache_ref.current.get(cached_book_id);
+                              if (cached) {
+                                primary_cache_ref.current.set(cached_book_id, {
+                                  ...cached,
+                                  documents: cached.documents.map((item) =>
+                                    item.id === updated.id
+                                      ? { ...item, title: updated.title, updated_at: updated.updated_at }
+                                      : item,
+                                  ),
+                                });
+                              }
+                              // 使统计缓存失效，保存后刷新书籍与目录字数统计
+                              stats_cache_ref.current.delete(cached_book_id);
+                            }
                             set_stats_version((value) => value + 1);
                           }}
                         />

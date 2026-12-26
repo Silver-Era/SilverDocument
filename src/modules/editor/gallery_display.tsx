@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { build_asset_url } from "../../shared/utils/asset";
 import { format_size } from "../../shared/utils/format";
-import type { GalleryImage, GalleryLayout } from "./gallery_utils";
+import {
+  carousel_aspect_ratio,
+  carousel_drag_offset,
+  carousel_swipe_target,
+  type GalleryImage,
+  type GalleryLayout,
+} from "./gallery_utils";
 import "./gallery.css";
 
 interface GalleryDisplayProps {
@@ -11,19 +17,53 @@ interface GalleryDisplayProps {
   on_remove?: (index: number) => void;
 }
 
+// 滑动图集视口最小高度（px）
+const CAROUSEL_MIN_HEIGHT = 140;
+// 滑动图集视口最大高度（px）
+const CAROUSEL_MAX_HEIGHT = 560;
+// 滑动图集视口最大高度占窗口高度比例
+const CAROUSEL_MAX_VIEWPORT_RATIO = 0.58;
+// 滑动图集默认宽高比
+const CAROUSEL_DEFAULT_RATIO = 16 / 9;
+
 // 读取图片地址（浏览器预览环境返回空串）
 function image_url(hash: string): string {
   return hash ? build_asset_url(hash) : "";
 }
 
 // 图片加载占位
-function GalleryMedia({ image, className }: { image: GalleryImage; className: string }) {
+function GalleryMedia({
+  image,
+  className,
+  on_load,
+  eager = false,
+}: {
+  image: GalleryImage;
+  className: string;
+  // 图片加载完成回调（返回原始宽高，用于自适应尺寸计算）
+  on_load?: (natural_width: number, natural_height: number) => void;
+  // 是否立即加载（滑动图集当前图片使用）
+  eager?: boolean;
+}) {
   const url = image_url(image.hash);
   const name = image.name || "未命名图片";
   if (!url) {
     return <span className={`gallery-placeholder ${className}`}>{image.ext?.toUpperCase() || "IMG"}</span>;
   }
-  return <img className={className} src={url} alt={name} draggable={false} loading="lazy" />;
+  return (
+    <img
+      className={className}
+      src={url}
+      alt={name}
+      draggable={false}
+      loading={eager ? "eager" : "lazy"}
+      ref={(node) => {
+        if (node && node.complete && node.naturalWidth > 0)
+          on_load?.(node.naturalWidth, node.naturalHeight);
+      }}
+      onLoad={(event) => on_load?.(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)}
+    />
+  );
 }
 
 // 图片放大预览层
@@ -97,8 +137,28 @@ function GalleryLightbox({
 export default function GalleryDisplay({ images, layout, on_remove }: GalleryDisplayProps) {
   const [current, set_current] = useState(0);
   const [preview_index, set_preview_index] = useState<number | null>(null);
-  // 滑动拖拽起点
-  const drag_start_ref = useRef<number | null>(null);
+  // 各图片加载后的原始宽高比（键为 哈希-索引）
+  const [ratio_map, set_ratio_map] = useState<Record<string, string>>({});
+  // 滑动视口实测宽度与高度上限（按像素显式计算高度，保证图片完整展示）
+  const viewport_ref = useRef<HTMLDivElement | null>(null);
+  const [viewport_width, set_viewport_width] = useState(0);
+  const [viewport_limit, set_viewport_limit] = useState(() =>
+    typeof window === "undefined"
+      ? 420
+      : Math.min(CAROUSEL_MAX_HEIGHT, Math.max(180, Math.round(window.innerHeight * CAROUSEL_MAX_VIEWPORT_RATIO))),
+  );
+  // 滑动拖动实时位移与拖动状态
+  const [drag_offset, set_drag_offset] = useState(0);
+  const [dragging, set_dragging] = useState(false);
+  // 滑动拖动会话
+  const drag_ref = useRef<{
+    pointer_id: number;
+    start_x: number;
+    moved: boolean;
+    latest_delta: number;
+  } | null>(null);
+  // 拖动结束后抑制一次点击放大
+  const suppress_click_ref = useRef(false);
 
   // 图片数量变化时收敛越界索引
   useEffect(() => {
@@ -108,8 +168,53 @@ export default function GalleryDisplay({ images, layout, on_remove }: GalleryDis
     );
   }, [images.length]);
 
+  // 监听滑动视口宽度与窗口高度变化，用于像素级自适应高度计算
+  useEffect(() => {
+    const element = viewport_ref.current;
+    if (!element || layout !== "carousel")
+      return;
+    const update = () => {
+      const width = element.clientWidth;
+      set_viewport_width((previous) => (previous === width ? previous : width));
+      const limit = Math.min(
+        CAROUSEL_MAX_HEIGHT,
+        Math.max(180, Math.round(window.innerHeight * CAROUSEL_MAX_VIEWPORT_RATIO)),
+      );
+      set_viewport_limit((previous) => (previous === limit ? previous : limit));
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", update);
+      return () => window.removeEventListener("resize", update);
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    window.addEventListener("resize", update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, [layout, images.length]);
+
   if (images.length === 0) {
     return <div className="gallery-empty">图集暂无图片</div>;
+  }
+
+  // 当前图片键与自适应视口宽高比
+  const current_key = `${images[current]?.hash ?? ""}-${current}`;
+  const current_ratio = ratio_map[current_key] || String(Math.round(CAROUSEL_DEFAULT_RATIO * 10000) / 10000);
+  const current_ratio_number = Number(current_ratio) || CAROUSEL_DEFAULT_RATIO;
+  const desired_height = viewport_width > 0 ? viewport_width / current_ratio_number : 220;
+  const carousel_height = Math.round(
+    Math.min(viewport_limit, Math.max(CAROUSEL_MIN_HEIGHT, desired_height)),
+  );
+
+  // 记录指定图片的原始宽高比
+  function record_ratio(key: string, natural_width: number, natural_height: number) {
+    const ratio = carousel_aspect_ratio(natural_width, natural_height);
+    if (!ratio)
+      return;
+    set_ratio_map((previous) => (previous[key] === ratio ? previous : { ...previous, [key]: ratio }));
   }
 
   // 切换滑动式索引（限制在合法范围）
@@ -117,21 +222,70 @@ export default function GalleryDisplay({ images, layout, on_remove }: GalleryDis
     set_current((value) => Math.min(images.length - 1, Math.max(0, value + delta)));
   }
 
-  // 处理滑动式指针按下
-  function handle_pointer_down(event: ReactPointerEvent<HTMLDivElement>) {
-    drag_start_ref.current = event.clientX;
+  // 点击滑动图片打开放大预览（拖动后不触发）
+  function handle_slide_click(index: number) {
+    if (suppress_click_ref.current)
+      return;
+    set_preview_index(index);
   }
 
-  // 处理滑动式指针抬起：检测水平滑动距离
-  function handle_pointer_up(event: ReactPointerEvent<HTMLDivElement>) {
-    const start = drag_start_ref.current;
-    drag_start_ref.current = null;
-    if (start === null)
+  // 处理滑动式指针按下：记录拖动起点并捕获指针
+  function handle_pointer_down(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || images.length <= 1)
       return;
-    const delta = event.clientX - start;
-    if (Math.abs(delta) < 36)
+    const target = event.target as HTMLElement | null;
+    // 导航按钮与底部控件不参与拖动
+    if (target?.closest(".gallery-carousel-nav"))
       return;
-    step_carousel(delta < 0 ? 1 : -1);
+    drag_ref.current = {
+      pointer_id: event.pointerId,
+      start_x: event.clientX,
+      moved: false,
+      latest_delta: 0,
+    };
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // 指针捕获不可用时依赖元素上的冒泡事件
+    }
+    set_dragging(true);
+  }
+
+  // 处理滑动式指针移动：实时跟手位移
+  function handle_pointer_move(event: ReactPointerEvent<HTMLDivElement>) {
+    const session = drag_ref.current;
+    if (!session || session.pointer_id !== event.pointerId)
+      return;
+    const delta = event.clientX - session.start_x;
+    if (!session.moved && Math.abs(delta) < 6)
+      return;
+    session.moved = true;
+    session.latest_delta = delta;
+    set_drag_offset(carousel_drag_offset(delta, current, images.length));
+  }
+
+  // 结束拖动：达到阈值翻页并复位位移
+  function finish_drag(event: ReactPointerEvent<HTMLDivElement>) {
+    const session = drag_ref.current;
+    if (!session || session.pointer_id !== event.pointerId)
+      return;
+    drag_ref.current = null;
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      // 忽略已释放的指针捕获
+    }
+    set_dragging(false);
+    set_drag_offset(0);
+    if (!session.moved)
+      return;
+    const target = carousel_swipe_target(session.latest_delta, 36, current, images.length);
+    if (target !== current)
+      set_current(target);
+    suppress_click_ref.current = true;
+    window.setTimeout(() => {
+      suppress_click_ref.current = false;
+    }, 0);
   }
 
   return (
@@ -206,26 +360,42 @@ export default function GalleryDisplay({ images, layout, on_remove }: GalleryDis
       {layout === "carousel" && (
         <div className="gallery-carousel">
           <div
+            ref={viewport_ref}
             className="gallery-carousel-viewport"
+            data-carousel-ratio={current_ratio}
+            data-carousel-height={carousel_height}
+            style={{ height: `${carousel_height}px` }}
             onPointerDown={handle_pointer_down}
-            onPointerUp={handle_pointer_up}
+            onPointerMove={handle_pointer_move}
+            onPointerUp={finish_drag}
+            onPointerCancel={finish_drag}
           >
             <div
-              className="gallery-carousel-track"
-              style={{ transform: `translateX(-${current * 100}%)` }}
+              className={`gallery-carousel-track${dragging ? " gallery-carousel-track-dragging" : ""}`}
+              style={{ transform: `translateX(calc(-${current * 100}% + ${drag_offset}px))` }}
             >
-              {images.map((image, index) => (
-                <div className="gallery-carousel-slide" key={`${image.hash}-${index}`}>
-                  <button
-                    type="button"
-                    className="gallery-carousel-media"
-                    title={image.name || "查看图片"}
-                    onClick={() => set_preview_index(index)}
-                  >
-                    <GalleryMedia image={image} className="gallery-carousel-image" />
-                  </button>
-                </div>
-              ))}
+              {images.map((image, index) => {
+                const key = `${image.hash}-${index}`;
+                return (
+                  <div className="gallery-carousel-slide" key={key}>
+                    <button
+                      type="button"
+                      className="gallery-carousel-media"
+                      title={image.name || "查看图片"}
+                      onClick={() => handle_slide_click(index)}
+                    >
+                      <GalleryMedia
+                        image={image}
+                        className="gallery-carousel-image"
+                        eager={Math.abs(index - current) <= 1}
+                        on_load={(natural_width, natural_height) =>
+                          record_ratio(key, natural_width, natural_height)
+                        }
+                      />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
             {images.length > 1 && (
               <button

@@ -31,7 +31,8 @@ pub fn list_documents(
 ) -> Result<Vec<DocumentSummary>, AppError> {
     // 所属书籍必须存在
     session.store.load_book(book_id)?;
-    let documents = session.store.list_documents(book_id)?;
+    // 直接读取索引摘要，避免解析全部文档正文
+    let documents = session.index.list_indexed_documents(book_id)?;
     Ok(documents
         .into_iter()
         .map(|document| DocumentSummary {

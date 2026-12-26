@@ -399,6 +399,51 @@ fn search_matches_books_directories_documents_notes_and_escapes_wildcards() {
 }
 
 #[test]
+fn indexed_documents_store_stats_and_hypertext_flags() {
+    let mut index = IndexStore::open_in_memory().expect("打开内存索引失败");
+    let book = Book::new("索引统计书", 0).expect("构造书籍失败");
+    let directory = Directory::new(&book.id, None, "目录", 0).expect("构造目录失败");
+    let mut rich = Document::new(&book.id, Some(directory.id.clone()), "富文本文档", 1)
+        .expect("构造文档失败");
+    rich.content = json!({
+        "type": "doc",
+        "content": [
+            {
+                "type": "paragraph",
+                "content": [{ "type": "text", "text": "你好 world" }]
+            },
+            { "type": "gallery", "attrs": { "images": [] } }
+        ]
+    });
+    let plain = Document::new(&book.id, None, "纯文本文档", 0).expect("构造文档失败");
+    index
+        .upsert_document(&rich)
+        .expect("写入富文本索引失败");
+    index
+        .upsert_document(&plain)
+        .expect("写入纯文本索引失败");
+
+    let rows = index
+        .list_indexed_documents(&book.id)
+        .expect("查询文档索引失败");
+    assert_eq!(rows.len(), 2);
+    // 按排序值升序：纯文本文档在前
+    assert_eq!(rows[0].id, plain.id);
+    assert_eq!(rows[1].id, rich.id);
+    let rich_row = &rows[1];
+    assert_eq!(rich_row.directory_id.as_deref(), Some(directory.id.as_str()));
+    assert_eq!(rich_row.title, "富文本文档");
+    // 你好=2 词 + world=1 词；字符数 2+5=7
+    assert_eq!(rich_row.word_count, 3);
+    assert_eq!(rich_row.char_count, 7);
+    assert!(rich_row.is_hypertext);
+    let plain_row = &rows[0];
+    assert_eq!(plain_row.word_count, 0);
+    assert_eq!(plain_row.char_count, 0);
+    assert!(!plain_row.is_hypertext);
+}
+
+#[test]
 fn open_invalid_path_returns_database_error() {
     let dir = tempdir().expect("创建临时目录失败");
     // 将目录本身作为数据库文件路径应失败

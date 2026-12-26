@@ -8,12 +8,10 @@
   cursor: default;
 }
 
-/* 图片附件采用行内位图占用块：仅图片自身占据矩形区域，其余空白由文字环绕填充 */
+/* 图片附件采用行内位图占用块：布局方向与坐标由节点属性内联样式控制，其余空白由文字环绕填充 */
 .attachment-node-image {
-  float: left;
-  display: block;
   max-width: none;
-  margin: 2px 10px 6px 0;
+  margin: 0;
   vertical-align: top;
   line-height: 1;
 }
@@ -98,6 +96,63 @@
   gap: 2px;
   color: var(--color-muted);
   font-size: 10px;
+}
+
+/* 图片位图布局切换与坐标拖拽手柄 */
+.attachment-layout-controls {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.attachment-layout-button {
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 10px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.attachment-layout-button:hover {
+  border-color: var(--color-border);
+  background: #fff;
+  color: var(--color-accent);
+}
+
+.attachment-layout-button-active {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.attachment-move-handle {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
+
+.attachment-move-handle:hover,
+.attachment-node-moving .attachment-move-handle {
+  border-color: var(--color-accent);
+  background: #fff;
+  color: var(--color-accent);
+}
+
+.attachment-node-moving .attachment-card {
+  border-color: var(--color-accent);
+  border-style: dashed;
+  box-shadow: 0 0 0 2px var(--color-accent-soft);
 }
 
 .attachment-width-input {

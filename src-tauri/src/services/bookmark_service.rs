@@ -132,8 +132,8 @@ pub fn set_bookmark_documents(
     let book_id = bookmark.book_id.clone();
     // 所属书籍必须存在
     session.store.load_book(&book_id)?;
-    let book_documents = session.store.list_documents(&book_id)?;
-    let known_ids: Vec<String> = book_documents.iter().map(|doc| doc.id.clone()).collect();
+    let book_documents = session.index.list_indexed_documents(&book_id)?;
+    let known_ids: Vec<String> = book_documents.into_iter().map(|doc| doc.id).collect();
     let mut normalized_ids = Vec::new();
     for document_id in document_ids {
         validate_id(&document_id)?;

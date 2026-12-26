@@ -3,9 +3,11 @@ use crate::infra::error::AppError;
 use crate::infra::id::validate_id;
 use crate::infra::time::now_iso8601;
 use crate::services::library_service::LibrarySession;
+use crate::storage::index::IndexedDocument;
 use serde::Serialize;
-use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+
+pub use crate::domain::content::is_hypertext_content;
 
 // 纯文本/源码类附件扩展名集合（不属于超文本内容，不收录进文件链）
 const PURE_TEXT_EXTENSIONS: &[&str] = &[
@@ -29,8 +31,8 @@ pub struct FileChainDocumentCandidate {
 }
 
 impl FileChainDocumentCandidate {
-    // 由文档构造文件链候选摘要
-    fn from_document(document: &Document) -> Self {
+    // 由索引文档记录构造文件链候选摘要
+    fn from_indexed(document: &IndexedDocument) -> Self {
         Self {
             id: document.id.clone(),
             book_id: document.book_id.clone(),
@@ -53,52 +55,6 @@ pub fn is_pure_text_asset(meta: &AssetMeta) -> bool {
     PURE_TEXT_EXTENSIONS.contains(&ext.as_str())
 }
 
-// 判断文档内容是否包含超文本结构、格式或媒体（纯段落/纯代码块视为纯文本文件）
-pub fn is_hypertext_content(content: &Value) -> bool {
-    content
-        .get("content")
-        .and_then(Value::as_array)
-        .map(|blocks| blocks.iter().any(block_is_hypertext))
-        .unwrap_or(false)
-}
-
-// 判断单个块级节点是否具有超文本特征
-fn block_is_hypertext(block: &Value) -> bool {
-    let Some(node_type) = block.get("type").and_then(Value::as_str) else {
-        return false;
-    };
-    match node_type {
-        "paragraph" => inline_has_hypertext(block.get("content")),
-        // 代码块与分隔线本身不属于超文本结构
-        "codeBlock" | "horizontalRule" => false,
-        "" => false,
-        // 标题、列表、引用、附件、加密文本、表格等结构均视为超文本内容
-        _ => true,
-    }
-}
-
-// 判断段落内的行内节点是否包含超文本格式或媒体
-fn inline_has_hypertext(nodes: Option<&Value>) -> bool {
-    let Some(array) = nodes.and_then(Value::as_array) else {
-        return false;
-    };
-    array.iter().any(|node| {
-        let node_type = node.get("type").and_then(Value::as_str).unwrap_or("");
-        match node_type {
-            // 文本节点带任意格式标记（加粗、斜体、链接、行内代码等）即视为超文本
-            "text" => node
-                .get("marks")
-                .and_then(Value::as_array)
-                .map(|marks| !marks.is_empty())
-                .unwrap_or(false),
-            "hardBreak" => false,
-            "" => false,
-            // 附件、加密文本等行内原子节点属于超文本内容
-            _ => true,
-        }
-    })
-}
-
 // 判断文档是否为超文本内容
 pub fn is_hypertext_document(document: &Document) -> bool {
     is_hypertext_content(&document.content)
@@ -113,11 +69,12 @@ pub fn get_file_chain(session: &mut LibrarySession, book_id: &str) -> Result<Fil
     if chain.items.is_empty() {
         return Ok(chain);
     }
-    let directories = session.store.list_directories(book_id)?;
-    let documents = session.store.list_documents(book_id)?;
-    let hypertext_ids: HashSet<String> = order_documents_by_tree(&directories, &documents)
+    // 直接使用索引中的超文本标记，避免解析全部文档正文
+    let hypertext_ids: HashSet<String> = session
+        .index
+        .list_indexed_documents(book_id)?
         .into_iter()
-        .filter(is_hypertext_document)
+        .filter(|document| document.is_hypertext)
         .map(|document| document.id)
         .collect();
     let original_len = chain.items.len();
@@ -154,11 +111,11 @@ pub fn list_hypertext_documents(
     // 所属书籍必须存在
     session.store.load_book(book_id)?;
     let directories = session.store.list_directories(book_id)?;
-    let documents = session.store.list_documents(book_id)?;
+    let documents = session.index.list_indexed_documents(book_id)?;
     Ok(order_documents_by_tree(&directories, &documents)
         .into_iter()
-        .filter(is_hypertext_document)
-        .map(|document| FileChainDocumentCandidate::from_document(&document))
+        .filter(|document| document.is_hypertext)
+        .map(|document| FileChainDocumentCandidate::from_indexed(&document))
         .collect())
 }
 
@@ -172,18 +129,18 @@ pub fn add_document_item(
     // 所属书籍必须存在
     session.store.load_book(book_id)?;
     validate_id(document_id)?;
-    let documents = session.store.list_documents(book_id)?;
+    let documents = session.index.list_indexed_documents(book_id)?;
     let document = documents
         .iter()
         .find(|item| item.id == document_id)
         .ok_or_else(|| AppError::NotFound(format!("文档不存在或不属于指定书籍：{document_id}")))?;
     // 文件链只收录超文本内容，纯文本文件不允许加入
-    if !is_hypertext_document(document) {
+    if !document.is_hypertext {
         return Err(AppError::Validation(
             "纯文本文件不属于超文本内容，不能加入文件链".to_string(),
         ));
     }
-    let item = FileChainItem::from_document(document, anchor)?;
+    let item = FileChainItem::from_document_fields(&document.id, &document.title, anchor)?;
     let mut chain = session.store.load_file_chain(book_id)?;
     chain.items.push(item);
     chain.updated_at = now_iso8601();
@@ -273,11 +230,11 @@ pub fn scan_book_documents(
         )));
     }
     let directories = session.store.list_directories(book_id)?;
-    let documents = session.store.list_documents(book_id)?;
+    let documents = session.index.list_indexed_documents(book_id)?;
     // 仅保留超文本文档（过滤纯文本/纯代码块文档）
-    let hypertext_documents: Vec<Document> = order_documents_by_tree(&directories, &documents)
+    let hypertext_documents: Vec<IndexedDocument> = order_documents_by_tree(&directories, &documents)
         .into_iter()
-        .filter(is_hypertext_document)
+        .filter(|document| document.is_hypertext)
         .collect();
     let hypertext_ids: HashSet<String> = hypertext_documents
         .iter()
@@ -329,7 +286,11 @@ pub fn scan_book_documents(
         if existing_ids.contains(&document.id) {
             continue;
         }
-        chain.items.push(FileChainItem::from_document(document, None)?);
+        chain.items.push(FileChainItem::from_document_fields(
+            &document.id,
+            &document.title,
+            None,
+        )?);
         added += 1;
     }
     // 链项发生变化时写回更新时间与文件
@@ -340,8 +301,46 @@ pub fn scan_book_documents(
     Ok(chain)
 }
 
+// 树序文档抽象（支持完整文档与索引记录）
+trait OrderedDocument: Clone {
+    fn document_id(&self) -> &str;
+    fn parent_directory_id(&self) -> Option<&str>;
+    fn document_sort_order(&self) -> i64;
+}
+
+impl OrderedDocument for Document {
+    fn document_id(&self) -> &str {
+        &self.id
+    }
+
+    fn parent_directory_id(&self) -> Option<&str> {
+        self.directory_id.as_deref()
+    }
+
+    fn document_sort_order(&self) -> i64 {
+        self.sort_order
+    }
+}
+
+impl OrderedDocument for IndexedDocument {
+    fn document_id(&self) -> &str {
+        &self.id
+    }
+
+    fn parent_directory_id(&self) -> Option<&str> {
+        self.directory_id.as_deref()
+    }
+
+    fn document_sort_order(&self) -> i64 {
+        self.sort_order
+    }
+}
+
 // 按目录与文档混合树先序收集文档顺序
-fn order_documents_by_tree(directories: &[Directory], documents: &[Document]) -> Vec<Document> {
+fn order_documents_by_tree<T: OrderedDocument>(
+    directories: &[Directory],
+    documents: &[T],
+) -> Vec<T> {
     let known_dir_ids: HashSet<&str> = directories.iter().map(|dir| dir.id.as_str()).collect();
     let mut visited_dirs: HashSet<String> = HashSet::new();
     let mut ordered = Vec::new();
@@ -357,19 +356,19 @@ fn order_documents_by_tree(directories: &[Directory], documents: &[Document]) ->
 }
 
 // 递归收集指定容器下的文档（目录优先递归，同类按 sort_order 与 id 排序）
-fn collect_container_documents(
+fn collect_container_documents<T: OrderedDocument>(
     parent_id: Option<&str>,
     directories: &[Directory],
-    documents: &[Document],
+    documents: &[T],
     known_dir_ids: &HashSet<&str>,
     visited_dirs: &mut HashSet<String>,
-    ordered: &mut Vec<Document>,
+    ordered: &mut Vec<T>,
 ) {
-    enum TreeEntry<'a> {
+    enum TreeEntry<'a, T> {
         Directory(&'a Directory),
-        Document(&'a Document),
+        Document(&'a T),
     }
-    let mut entries: Vec<(i64, String, TreeEntry)> = Vec::new();
+    let mut entries: Vec<(i64, String, TreeEntry<T>)> = Vec::new();
     for directory in directories {
         let matches = match parent_id {
             Some(parent) => directory.parent_id.as_deref() == Some(parent),
@@ -391,12 +390,12 @@ fn collect_container_documents(
         ));
     }
     for document in documents {
-        if (document.directory_id.as_deref()) != parent_id {
+        if document.parent_directory_id() != parent_id {
             continue;
         }
         entries.push((
-            document.sort_order,
-            format!("{}:{}", document.id, "1"),
+            document.document_sort_order(),
+            format!("{}:{}", document.document_id(), "1"),
             TreeEntry::Document(document),
         ));
     }

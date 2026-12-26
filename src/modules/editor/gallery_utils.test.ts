@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { AssetMeta } from "../../shared/ipc/types";
 import {
   asset_to_gallery_image,
+  carousel_aspect_ratio,
+  carousel_drag_offset,
+  carousel_swipe_target,
   is_image_asset,
   normalize_gallery_collapsed,
   normalize_gallery_images,
@@ -61,5 +64,28 @@ describe("gallery_utils", () => {
     expect(normalize_gallery_collapsed(false)).toBe(false);
     expect(normalize_gallery_collapsed("true")).toBe(false);
     expect(normalize_gallery_collapsed(undefined)).toBe(false);
+  });
+
+  it("computes carousel aspect ratio from natural image size", () => {
+    expect(carousel_aspect_ratio(1600, 900)).toBe("1.7778");
+    expect(carousel_aspect_ratio(900, 1600)).toBe("0.5625");
+    expect(carousel_aspect_ratio(0, 900)).toBe("");
+    expect(carousel_aspect_ratio(1200, Number.NaN)).toBe("");
+    expect(carousel_aspect_ratio(-10, 10)).toBe("");
+  });
+
+  it("computes carousel drag offset with edge resistance", () => {
+    expect(carousel_drag_offset(-80, 1, 3)).toBe(-80);
+    expect(carousel_drag_offset(80, 0, 3)).toBeCloseTo(28);
+    expect(carousel_drag_offset(-80, 2, 3)).toBeCloseTo(-28);
+  });
+
+  it("computes carousel swipe target with threshold and bounds", () => {
+    expect(carousel_swipe_target(-60, 36, 1, 3)).toBe(2);
+    expect(carousel_swipe_target(60, 36, 1, 3)).toBe(0);
+    expect(carousel_swipe_target(-20, 36, 1, 3)).toBe(1);
+    expect(carousel_swipe_target(-60, 36, 2, 3)).toBe(2);
+    expect(carousel_swipe_target(60, 36, 0, 3)).toBe(0);
+    expect(carousel_swipe_target(-60, 36, 0, 0)).toBe(0);
   });
 });

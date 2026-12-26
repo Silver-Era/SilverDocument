@@ -385,14 +385,23 @@ pub struct FileChainItem {
 impl FileChainItem {
     // 由书内文档构造链项（可带标题锚点）
     pub fn from_document(document: &Document, anchor: Option<String>) -> Result<Self, AppError> {
+        Self::from_document_fields(&document.id, &document.title, anchor)
+    }
+
+    // 由文档标识与标题构造链项（供索引记录直接生成链项）
+    pub fn from_document_fields(
+        document_id: &str,
+        title: &str,
+        anchor: Option<String>,
+    ) -> Result<Self, AppError> {
         let normalized_anchor = anchor
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty());
         Ok(Self {
             id: new_id(),
             kind: "document".to_string(),
-            title: document.title.clone(),
-            document_id: Some(document.id.clone()),
+            title: title.to_string(),
+            document_id: Some(document_id.to_string()),
             anchor: normalized_anchor,
             asset_hash: None,
             asset_name: None,

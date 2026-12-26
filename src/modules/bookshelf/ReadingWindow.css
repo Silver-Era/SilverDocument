@@ -321,6 +321,24 @@
   border-radius: 4px;
 }
 
+/* 含图片附件的段落清除浮动，避免多图与后续内容重叠 */
+.document-reader :where(p, h1, h2, h3, li, blockquote):has(.reader-attachment-image)::after {
+  content: "";
+  display: block;
+  clear: both;
+}
+
+.reader-attachment-image {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.reader-attachment-image .reader-attachment-head {
+  display: none;
+}
+
 .reading-media-audio,
 .reading-media-video {
   width: 100%;

@@ -50,6 +50,36 @@ export function normalize_gallery_collapsed(raw: unknown): boolean {
   return raw === true;
 }
 
+// 按图片原始宽高计算滑动视口宽高比（非法尺寸返回空串）
+export function carousel_aspect_ratio(width: number, height: number): string {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0)
+    return "";
+  return String(Math.round((width / height) * 10000) / 10000);
+}
+
+// 计算滑动图集拖动位移（首尾越界时加入阻尼）
+export function carousel_drag_offset(delta: number, current: number, count: number): number {
+  const at_start = current <= 0 && delta > 0;
+  const at_end = current >= count - 1 && delta < 0;
+  return at_start || at_end ? delta * 0.35 : delta;
+}
+
+// 计算滑动图集松手后的目标索引
+export function carousel_swipe_target(
+  delta: number,
+  threshold: number,
+  current: number,
+  count: number,
+): number {
+  if (count <= 0)
+    return 0;
+  const clamped = Math.min(count - 1, Math.max(0, current));
+  if (Math.abs(delta) < threshold)
+    return clamped;
+  const step = delta < 0 ? 1 : -1;
+  return Math.min(count - 1, Math.max(0, clamped + step));
+}
+
 // 规范化图集图片列表（过滤非法项）
 export function normalize_gallery_images(raw: unknown): GalleryImage[] {
   if (!Array.isArray(raw))

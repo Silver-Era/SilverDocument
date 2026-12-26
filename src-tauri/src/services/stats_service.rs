@@ -1,17 +1,12 @@
+use crate::domain::content::count_content;
 use crate::domain::model::Book;
 use crate::infra::error::AppError;
 use crate::infra::id::validate_id;
 use crate::services::library_service::LibrarySession;
 use serde::Serialize;
-use serde_json::Value;
 use std::collections::HashMap;
 
-// 文档内容字数统计
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
-pub struct ContentStats {
-    pub word_count: u64,
-    pub char_count: u64,
-}
+pub use crate::domain::content::count_text;
 
 // 单文档统计
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -69,80 +64,6 @@ pub struct LibraryStats {
     pub shelves: Vec<ShelfStats>,
 }
 
-// 判断字符是否为 CJK 字符（中日韩文字逐个计词）
-fn is_cjk_char(ch: char) -> bool {
-    matches!(
-        ch as u32,
-        0x3400..=0x4DBF
-            | 0x4E00..=0x9FFF
-            | 0xF900..=0xFAFF
-            | 0x3040..=0x30FF
-            | 0xAC00..=0xD7AF
-    )
-}
-
-// 统计一段文本的字数与字符数
-// word_count：CJK 字符逐个计数，连续字母数字记为一个词
-// char_count：不含空白字符的全部 Unicode 字符数
-pub fn count_text(text: &str) -> ContentStats {
-    let mut word_count = 0u64;
-    let mut char_count = 0u64;
-    let mut in_word = false;
-    for ch in text.chars() {
-        if ch.is_whitespace() {
-            in_word = false;
-            continue;
-        }
-        char_count += 1;
-        if is_cjk_char(ch) {
-            word_count += 1;
-            in_word = false;
-        } else if ch.is_alphanumeric() {
-            if !in_word {
-                word_count += 1;
-                in_word = true;
-            }
-        } else {
-            in_word = false;
-        }
-    }
-    ContentStats {
-        word_count,
-        char_count,
-    }
-}
-
-// 统计 ProseMirror 文档内容字数（遍历文本节点）
-pub fn count_content(content: &Value) -> ContentStats {
-    let mut text = String::new();
-    collect_text_nodes(content, &mut text);
-    count_text(&text)
-}
-
-// 递归收集文本节点内容
-fn collect_text_nodes(value: &Value, out: &mut String) {
-    match value {
-        Value::Object(map) => {
-            // 仅文本节点计入字数，附件名称等属性不计数
-            if map.get("type").and_then(Value::as_str) == Some("text") {
-                if let Some(text) = map.get("text").and_then(Value::as_str) {
-                    out.push_str(text);
-                    out.push('\n');
-                }
-            }
-            for child in map.values() {
-                collect_text_nodes(child, out);
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                collect_text_nodes(item, out);
-            }
-        }
-        _ => {}
-    }
-}
-
 // 获取单个文档统计
 pub fn document_stats(session: &mut LibrarySession, id: &str) -> Result<DocumentStats, AppError> {
     validate_id(id)?;
@@ -176,7 +97,8 @@ fn compute_book_stats(
     with_details: bool,
 ) -> Result<BookStats, AppError> {
     let directories = session.store.list_directories(&book.id)?;
-    let documents = session.store.list_documents(&book.id)?;
+    // 直接读取索引中的文档统计信息，避免解析全部文档正文
+    let documents = session.index.list_indexed_documents(&book.id)?;
     let parent_map: HashMap<String, Option<String>> = directories
         .iter()
         .map(|directory| (directory.id.clone(), directory.parent_id.clone()))
@@ -189,17 +111,16 @@ fn compute_book_stats(
     let mut total_chars = 0u64;
     let mut document_details = Vec::new();
     for document in &documents {
-        let stats = count_content(&document.content);
-        total_words += stats.word_count;
-        total_chars += stats.char_count;
+        total_words += document.word_count;
+        total_chars += document.char_count;
         // 向上累加到文档所在目录及全部祖先目录
         let mut current = document.directory_id.clone();
         while let Some(directory_id) = current {
             let Some(entry) = directory_totals.get_mut(&directory_id) else {
                 break;
             };
-            entry.0 += stats.word_count;
-            entry.1 += stats.char_count;
+            entry.0 += document.word_count;
+            entry.1 += document.char_count;
             entry.2 += 1;
             current = parent_map.get(&directory_id).cloned().flatten();
         }
@@ -207,8 +128,8 @@ fn compute_book_stats(
             document_details.push(DocumentStats {
                 document_id: document.id.clone(),
                 title: document.title.clone(),
-                word_count: stats.word_count,
-                char_count: stats.char_count,
+                word_count: document.word_count,
+                char_count: document.char_count,
             });
         }
     }
