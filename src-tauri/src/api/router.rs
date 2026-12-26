@@ -663,9 +663,16 @@ pub fn dispatch(
             }
             Err(err) => err,
         },
-        ("POST", ["keybindings", "reset"]) => {
-            service_result(keybinding_service::reset_keybindings(state))
-        }
+        ("POST", ["keybindings", "reset"]) => match body_object(body) {
+            Ok(map) => match optional_string_array(&map, "actions") {
+                Ok(Some(actions)) if !actions.is_empty() => service_result(
+                    keybinding_service::reset_keybindings_for_actions(state, actions),
+                ),
+                Ok(_) => service_result(keybinding_service::reset_keybindings(state)),
+                Err(err) => err,
+            },
+            Err(err) => err,
+        },
 
         // 应用级快捷词
         ("GET", ["shortcut-words"]) => service_result(
@@ -675,13 +682,17 @@ pub fn dispatch(
             Ok(map) => {
                 let response: Result<ApiResponse, ApiResponse> = (|| {
                     let trigger = required_str(&map, "trigger")?;
-                    let content = required_str(&map, "content")?;
+                    let content = optional_str(&map, "content")?.unwrap_or_default();
                     let description = optional_str(&map, "description")?;
+                    let kind = optional_str(&map, "kind")?;
+                    let tool_action = optional_str(&map, "tool_action")?;
                     Ok(service_result(shortcut_service::create_shortcut_word(
                         state,
                         &trigger,
                         &content,
                         description.as_deref(),
+                        kind.as_deref(),
+                        tool_action.as_deref(),
                     )))
                 })();
                 response.unwrap_or_else(|err| err)
@@ -694,12 +705,16 @@ pub fn dispatch(
                     let trigger = optional_str(&map, "trigger")?;
                     let content = optional_str(&map, "content")?;
                     let description = optional_str(&map, "description")?;
+                    let kind = optional_str(&map, "kind")?;
+                    let tool_action = optional_str(&map, "tool_action")?;
                     Ok(service_result(shortcut_service::update_shortcut_word(
                         state,
                         id,
                         trigger.as_deref(),
                         content.as_deref(),
                         description.as_deref(),
+                        kind.as_deref(),
+                        tool_action.as_deref(),
                     )))
                 })();
                 response.unwrap_or_else(|err| err)

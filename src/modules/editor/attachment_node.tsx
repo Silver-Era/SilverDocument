@@ -30,20 +30,17 @@ interface ResizeSession {
   latest_scale: number;
 }
 
-// 附件缩放下限、上限与步进
-const MIN_SCALE = 0.4;
-const MAX_SCALE = 2.4;
-const SCALE_STEP = 0.15;
-// 附件基础宽度上限
+// 附件缩放进阶（1%，细粒度微调）
+const SCALE_STEP = 0.01;
+// 附件基础宽度上限（仅用于初始显示尺寸，不限制自定义缩放）
 const MAX_IMAGE_WIDTH = 520;
 const MAX_VIDEO_WIDTH = 480;
-const MAX_SCALED_WIDTH = 760;
 
-// 收敛附件缩放比例
-function clamp_scale(value: number): number {
-  if (!Number.isFinite(value))
+// 规范化缩放比例：仅要求为合法正数，不设置上下限
+function sanitize_scale(value: number): number {
+  if (!Number.isFinite(value) || value <= 0)
     return 1;
-  return Math.min(MAX_SCALE, Math.max(MIN_SCALE, Math.round(value * 100) / 100));
+  return Math.round(value * 10000) / 10000;
 }
 
 // 根据附件类型与原始尺寸计算基础占用宽度
@@ -81,6 +78,9 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
   // 缩放时实时显示占用尺寸（宽 × 高）
   const [occupied_size, set_occupied_size] = useState<{ width: number; height: number } | null>(null);
   const [show_size_badge, set_show_size_badge] = useState(false);
+  // 自定义宽度输入框（px）与聚焦状态
+  const [width_input, set_width_input] = useState("");
+  const [width_input_focused, set_width_input_focused] = useState(false);
   const resize_session_ref = useRef<ResizeSession | null>(null);
   const hide_badge_timer_ref = useRef<number | null>(null);
 
@@ -90,12 +90,12 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
   const is_image = mime.startsWith("image/");
   const media_kind = is_image ? "image" : is_video ? "video" : is_audio ? "audio" : "file";
   const base_width = compute_base_width(media_kind, natural_width);
-  // 最大缩放受缩放上限与最大显示宽度共同约束
-  const max_scale = Math.min(MAX_SCALE, MAX_SCALED_WIDTH / Math.max(1, base_width));
-  const committed_scale = Math.min(max_scale, clamp_scale(Number(attrs.scale) || 1));
+  // 缩放比例无上下限，仅要求为合法正数
+  const committed_scale = sanitize_scale(Number(attrs.scale) || 1);
   const effective_scale = preview_scale ?? committed_scale;
-  const display_width = Math.max(72, Math.min(base_width * effective_scale, MAX_SCALED_WIDTH));
-  const display_percent = Math.round(effective_scale * 100);
+  // 显示宽度按比例自由伸缩，不再限制最大宽度与最小宽度
+  const display_width = Math.max(1, base_width * effective_scale);
+  const display_percent = Math.round(effective_scale * 10000) / 100;
   const size_text = occupied_size
     ? `${occupied_size.width} × ${occupied_size.height} px`
     : `${Math.round(display_width)} px`;
@@ -141,6 +141,12 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
     measure_occupied();
   }, [display_width, natural_width, measure_occupied]);
 
+  // 宽度输入框未聚焦时同步显示当前宽度
+  useEffect(() => {
+    if (!width_input_focused)
+      set_width_input(String(Math.round(display_width)));
+  }, [display_width, width_input_focused]);
+
   // 卸载时清理尺寸徽标计时器
   useEffect(() => {
     return () => {
@@ -160,10 +166,21 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
     }, 1000);
   }
 
-  // 调整缩放并持久化到节点属性
+  // 调整缩放并持久化到节点属性（无上下限，步进细粒度）
   function adjust_scale(delta: number) {
-    const next = Math.min(max_scale, Math.max(MIN_SCALE, Math.round((committed_scale + delta) * 100) / 100));
+    const next = sanitize_scale(committed_scale + delta);
     updateAttributes({ scale: next });
+    flash_size_badge();
+  }
+
+  // 按自定义宽度（px）精确设置缩放比例
+  function apply_custom_width(raw_value: string) {
+    const numeric = Number(raw_value);
+    // 仅接受合法正数宽度
+    if (!Number.isFinite(numeric) || numeric <= 0)
+      return;
+    const next_scale = sanitize_scale(numeric / Math.max(1, base_width));
+    updateAttributes({ scale: next_scale });
     flash_size_badge();
   }
 
@@ -201,7 +218,7 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
     }
   }
 
-  // 拉拽缩放中实时计算比例与占用尺寸
+  // 拉拽缩放中实时计算比例与占用尺寸（连续细粒度，无上下限）
   function handle_resize_pointer_move(event: ReactPointerEvent<HTMLSpanElement>) {
     const session = resize_session_ref.current;
     if (!session || session.pointer_id !== event.pointerId)
@@ -209,7 +226,7 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
     event.preventDefault();
     const delta = event.clientX - session.start_x;
     const raw_scale = session.start_scale + delta / Math.max(1, session.base_width);
-    const next = Math.min(max_scale, Math.max(MIN_SCALE, Math.round(raw_scale * 100) / 100));
+    const next = sanitize_scale(raw_scale);
     session.latest_scale = next;
     set_preview_scale(next);
   }
@@ -236,14 +253,16 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
   return (
     <NodeViewWrapper
       as="span"
-      className={`attachment-node${selected ? " attachment-node-selected" : ""}${resizing ? " attachment-node-resizing" : ""}`}
+      className={`attachment-node${is_image ? " attachment-node-image" : ""}${selected ? " attachment-node-selected" : ""}${resizing ? " attachment-node-resizing" : ""}`}
       contentEditable={false}
       data-attachment="true"
+      data-attachment-kind={media_kind}
+      data-bitmap={is_image ? "true" : "false"}
       data-scale={effective_scale}
       data-resizing={resizing ? "true" : "false"}
       style={{ width: `${display_width}px` }}
     >
-      <span className="attachment-card" ref={card_ref}>
+      <span className={`attachment-card${is_image ? " attachment-card-bitmap" : ""}`} ref={card_ref}>
         <span className="attachment-header">
           <span className="attachment-drag-handle" data-drag-handle="true" title="按住拖拽移动附件">
             ⋮⋮
@@ -256,8 +275,7 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
             <button
               type="button"
               className="attachment-tool"
-              title="缩小附件"
-              disabled={effective_scale <= MIN_SCALE + 1e-6}
+              title="缩小附件（1%）"
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => adjust_scale(-SCALE_STEP)}
             >
@@ -272,14 +290,41 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
             <button
               type="button"
               className="attachment-tool"
-              title="放大附件"
-              disabled={effective_scale >= max_scale - 1e-6}
+              title="放大附件（1%）"
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => adjust_scale(SCALE_STEP)}
             >
               ＋
             </button>
-            {Math.abs(effective_scale - 1) > 0.01 && (
+            {is_image && (
+              <span className="attachment-width-control" title="自定义图片宽度（px），支持任意大小与小数">
+                <input
+                  type="number"
+                  className="attachment-width-input"
+                  aria-label="自定义图片宽度"
+                  value={width_input}
+                  min={1}
+                  step="any"
+                  draggable={false}
+                  onMouseDown={(event) => event.stopPropagation()}
+                  onFocus={() => set_width_input_focused(true)}
+                  onChange={(event) => {
+                    set_width_input(event.target.value);
+                    apply_custom_width(event.target.value);
+                  }}
+                  onBlur={() => set_width_input_focused(false)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      apply_custom_width(width_input);
+                      event.currentTarget.blur();
+                    }
+                  }}
+                />
+                <span>px</span>
+              </span>
+            )}
+            {Math.abs(effective_scale - 1) > 0.0001 && (
               <button
                 type="button"
                 className="attachment-tool"
@@ -349,10 +394,8 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
           className="attachment-resize-handle"
           role="slider"
           aria-label="拖拽缩放附件"
-          aria-valuemin={Math.round(MIN_SCALE * 100)}
-          aria-valuemax={Math.round(max_scale * 100)}
           aria-valuenow={display_percent}
-          title="按住右下角手柄拖拽缩放附件"
+          title="按住右下角手柄拖拽缩放附件（无上下限，细粒度）"
           onPointerDown={handle_resize_pointer_down}
           onPointerMove={handle_resize_pointer_move}
           onPointerUp={finish_resize}

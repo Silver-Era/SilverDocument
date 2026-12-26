@@ -9,15 +9,17 @@ import {
   GALLERY_LAYOUTS,
   asset_to_gallery_image,
   is_image_asset,
+  normalize_gallery_collapsed,
   normalize_gallery_images,
   normalize_gallery_layout,
 } from "./gallery_utils";
 import "./gallery.css";
 
-// 图集节点视图：布局切换、添加/移除图片与删除图集
+// 图集节点视图：布局切换、折叠/展开、添加/移除图片与删除图集
 function GalleryNodeView({ node, updateAttributes, deleteNode }: NodeViewProps) {
   const layout = normalize_gallery_layout(node.attrs.layout);
   const images = normalize_gallery_images(node.attrs.images);
+  const collapsed = normalize_gallery_collapsed(node.attrs.collapsed);
   const [importing, set_importing] = useState(false);
   const [error, set_error] = useState<string | null>(null);
 
@@ -82,6 +84,17 @@ function GalleryNodeView({ node, updateAttributes, deleteNode }: NodeViewProps) 
         <button
           type="button"
           className="gallery-toolbar-action"
+          title={collapsed ? "展开图集图片" : "折叠图集图片"}
+          aria-expanded={!collapsed}
+          data-gallery-collapse-toggle="true"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => updateAttributes({ collapsed: !collapsed })}
+        >
+          {collapsed ? "展开 ▾" : "折叠 ▴"}
+        </button>
+        <button
+          type="button"
+          className="gallery-toolbar-action"
           title="从本地选择图片加入图集"
           disabled={importing}
           onMouseDown={(event) => event.preventDefault()}
@@ -100,7 +113,13 @@ function GalleryNodeView({ node, updateAttributes, deleteNode }: NodeViewProps) 
         </button>
       </div>
       {error && <p className="gallery-error">图集操作失败：{error}</p>}
-      <GalleryDisplay images={images} layout={layout} on_remove={handle_remove_image} />
+      {collapsed ? (
+        <div className="gallery-collapsed-hint" data-gallery-collapsed="true">
+          图集已折叠 · 共 {images.length} 张图片
+        </div>
+      ) : (
+        <GalleryDisplay images={images} layout={layout} on_remove={handle_remove_image} />
+      )}
     </NodeViewWrapper>
   );
 }
@@ -121,6 +140,11 @@ export const Gallery = Node.create({
         renderHTML: (attributes) => ({ "data-layout": attributes.layout || "grid" }),
       },
       images: { default: [] },
+      collapsed: {
+        default: false,
+        parseHTML: (element) => element.getAttribute("data-collapsed") === "true",
+        renderHTML: (attributes) => ({ "data-collapsed": attributes.collapsed ? "true" : "false" }),
+      },
     };
   },
 

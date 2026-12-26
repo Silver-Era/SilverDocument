@@ -1,5 +1,10 @@
 import type { ShortcutWord } from "../ipc/types";
 
+// 判断快捷词是否为工具调用类型
+export function is_tool_shortcut_word(word: Pick<ShortcutWord, "kind" | "tool_action">): boolean {
+  return word.kind === "tool" && !!word.tool_action;
+}
+
 // 在光标前文本中查找匹配的快捷词触发词（优先最长触发词）
 export function find_shortcut_match(
   text_before_cursor: string,

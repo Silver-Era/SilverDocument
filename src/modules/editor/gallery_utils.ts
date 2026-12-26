@@ -45,6 +45,11 @@ export function normalize_gallery_layout(raw: unknown): GalleryLayout {
   return raw === "list" || raw === "carousel" ? raw : "grid";
 }
 
+// 规范化图集折叠状态（仅布尔真值视为折叠）
+export function normalize_gallery_collapsed(raw: unknown): boolean {
+  return raw === true;
+}
+
 // 规范化图集图片列表（过滤非法项）
 export function normalize_gallery_images(raw: unknown): GalleryImage[] {
   if (!Array.isArray(raw))

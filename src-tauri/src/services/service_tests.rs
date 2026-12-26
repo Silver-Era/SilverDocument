@@ -1809,7 +1809,50 @@ fn keybindings_normalize_update_conflict_and_reset() {
         reloaded.iter().find(|item| item.action == "bold").map(|item| item.keys.as_str()),
         Some("Mod-Alt-b")
     );
-    // 恢复默认
+    // 再自定义第二个动作用于局部恢复测试
+    keybinding_service::update_keybindings(
+        &state,
+        vec![crate::domain::model::Keybinding {
+            action: "italic".to_string(),
+            keys: "Mod-Alt-i".to_string(),
+        }],
+    )
+    .expect("更新第二个快捷键失败");
+    // 局部恢复 bold，保留 italic 自定义
+    let partial = keybinding_service::reset_keybindings_for_actions(
+        &state,
+        vec!["bold".to_string()],
+    )
+    .expect("局部重置失败");
+    assert_eq!(
+        partial.iter().find(|item| item.action == "bold").map(|item| item.keys.as_str()),
+        Some("Mod-b")
+    );
+    assert_eq!(
+        partial.iter().find(|item| item.action == "italic").map(|item| item.keys.as_str()),
+        Some("Mod-Alt-i")
+    );
+    assert!(state.keybindings_file().exists());
+    // 局部恢复未知动作拒绝
+    assert_error_code(
+        keybinding_service::reset_keybindings_for_actions(
+            &state,
+            vec!["unknown".to_string()],
+        ),
+        "validation",
+    );
+    // 再局部恢复 italic，全部恢复默认后删除配置文件
+    let partial_all = keybinding_service::reset_keybindings_for_actions(
+        &state,
+        vec!["italic".to_string()],
+    )
+    .expect("局部重置剩余动作失败");
+    assert_eq!(
+        partial_all.iter().find(|item| item.action == "italic").map(|item| item.keys.as_str()),
+        Some("Mod-i")
+    );
+    assert!(!state.keybindings_file().exists());
+    // 全量恢复默认
     let reset = keybinding_service::reset_keybindings(&state).expect("重置失败");
     assert_eq!(
         reset.iter().find(|item| item.action == "bold").map(|item| item.keys.as_str()),
@@ -1861,35 +1904,66 @@ fn shortcut_words_crud_validation_and_persistence() {
         " ;sig ",
         "此致\r\n敬礼",
         Some(" 署名 "),
+        None,
+        None,
     )
     .expect("创建快捷词失败");
     assert_eq!(created.trigger, ";sig");
     assert_eq!(created.content, "此致\n敬礼");
     assert_eq!(created.description, "署名");
+    assert_eq!(created.kind, "text");
+    assert_eq!(created.tool_action, "");
     let listed = shortcut_service::list_shortcut_words(&state).expect("读取快捷词失败");
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].id, created.id);
 
     // 重复触发词（忽略大小写）与非法输入应拒绝
     assert_error_code(
-        shortcut_service::create_shortcut_word(&state, ";SIG", "另一段内容", None),
+        shortcut_service::create_shortcut_word(&state, ";SIG", "另一段内容", None, None, None),
         "conflict",
     );
     assert_error_code(
-        shortcut_service::create_shortcut_word(&state, "   ", "内容", None),
+        shortcut_service::create_shortcut_word(&state, "   ", "内容", None, None, None),
         "validation",
     );
     assert_error_code(
-        shortcut_service::create_shortcut_word(&state, "包含 空格", "内容", None),
+        shortcut_service::create_shortcut_word(&state, "包含 空格", "内容", None, None, None),
         "validation",
     );
     assert_error_code(
-        shortcut_service::create_shortcut_word(&state, ";empty", "   ", None),
+        shortcut_service::create_shortcut_word(&state, ";empty", "   ", None, None, None),
+        "validation",
+    );
+    // 工具快捷词：允许空内容，必须指定受支持工具
+    let tool_word = shortcut_service::create_shortcut_word(
+        &state,
+        ";h1",
+        "",
+        Some("一级标题"),
+        Some("tool"),
+        Some("heading1"),
+    )
+    .expect("创建工具快捷词失败");
+    assert_eq!(tool_word.kind, "tool");
+    assert_eq!(tool_word.tool_action, "heading1");
+    assert_error_code(
+        shortcut_service::create_shortcut_word(
+            &state,
+            ";bad",
+            "",
+            None,
+            Some("tool"),
+            Some("unknownTool"),
+        ),
+        "validation",
+    );
+    assert_error_code(
+        shortcut_service::create_shortcut_word(&state, ";badkind", "内容", None, Some("weird"), None),
         "validation",
     );
 
     // 更新触发词与内容
-    let second = shortcut_service::create_shortcut_word(&state, ";todo", "待办：", None)
+    let second = shortcut_service::create_shortcut_word(&state, ";todo", "待办：", None, None, None)
         .expect("创建第二个快捷词失败");
     let updated = shortcut_service::update_shortcut_word(
         &state,
@@ -1897,21 +1971,38 @@ fn shortcut_words_crud_validation_and_persistence() {
         Some(";task"),
         Some("任务：{内容}"),
         Some("任务模板"),
+        None,
+        None,
     )
     .expect("更新快捷词失败");
     assert_eq!(updated.trigger, ";task");
     assert_eq!(updated.content, "任务：{内容}");
     // 更新为已存在触发词应冲突
     assert_error_code(
-        shortcut_service::update_shortcut_word(&state, &second.id, Some(";sig"), None, None),
+        shortcut_service::update_shortcut_word(&state, &second.id, Some(";sig"), None, None, None, None),
         "conflict",
     );
+    // 更新为工具快捷词
+    let updated_tool = shortcut_service::update_shortcut_word(
+        &state,
+        &second.id,
+        None,
+        None,
+        None,
+        Some("tool"),
+        Some("bold"),
+    )
+    .expect("更新为工具快捷词失败");
+    assert_eq!(updated_tool.kind, "tool");
+    assert_eq!(updated_tool.tool_action, "bold");
+    assert_eq!(updated_tool.content, "");
 
     // 删除快捷词并确认持久化
     shortcut_service::delete_shortcut_word(&state, &created.id).expect("删除快捷词失败");
     let remaining = shortcut_service::list_shortcut_words(&state).expect("读取快捷词失败");
-    assert_eq!(remaining.len(), 1);
-    assert_eq!(remaining[0].id, second.id);
+    assert_eq!(remaining.len(), 2);
+    assert!(remaining.iter().any(|item| item.id == second.id));
+    assert!(remaining.iter().any(|item| item.id == tool_word.id));
     assert_error_code(
         shortcut_service::delete_shortcut_word(&state, &created.id),
         "not_found",
@@ -2002,7 +2093,7 @@ fn default_library_tracks_last_opened_and_auto_opens() {
     // 默认文档库目录失效时自动打开返回错误（供前端回退入口页）
     library_service::set_default_library(&restarted, &second_text).expect("设置默认库失败");
     library_service::close_library(&restarted).expect("关闭失败");
-    fs::remove_dir_all(&second_root).expect("删除第二库目录失败");
+    crate::storage::atomic::remove_dir_all_retry(&second_root).expect("删除第二库目录失败");
     let reopened = library_service::default_open_library(&restarted);
     assert!(reopened.is_err(), "目录失效时自动打开应返回错误");
 }

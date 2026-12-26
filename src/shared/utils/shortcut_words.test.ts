@@ -2,16 +2,24 @@ import { describe, expect, it } from "vitest";
 import type { ShortcutWord } from "../ipc/types";
 import {
   find_shortcut_match,
+  is_tool_shortcut_word,
   shortcut_inserted_length,
   split_shortcut_lines,
 } from "./shortcut_words";
 
-const word = (trigger: string, content: string): ShortcutWord => ({
+const word = (
+  trigger: string,
+  content: string,
+  kind = "text",
+  tool_action = "",
+): ShortcutWord => ({
   schema_version: 1,
   id: `id-${trigger}`,
   trigger,
   content,
   description: "",
+  kind,
+  tool_action,
   created_at: "2026-12-20T00:00:00Z",
   updated_at: "2026-12-20T00:00:00Z",
 });
@@ -46,5 +54,13 @@ describe("split_shortcut_lines", () => {
   it("computes inserted length with hard breaks", () => {
     expect(shortcut_inserted_length(["第一行", "第二行"])).toBe(7);
     expect(shortcut_inserted_length(["abc"])).toBe(3);
+  });
+});
+
+describe("is_tool_shortcut_word", () => {
+  it("recognizes tool shortcut words and rejects text or missing action", () => {
+    expect(is_tool_shortcut_word(word(";h1", "", "tool", "heading1"))).toBe(true);
+    expect(is_tool_shortcut_word(word(";sig", "署名", "text"))).toBe(false);
+    expect(is_tool_shortcut_word(word(";bad", "", "tool", ""))).toBe(false);
   });
 });

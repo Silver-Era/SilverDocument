@@ -149,6 +149,10 @@ export interface ShortcutWord {
   trigger: string;
   content: string;
   description: string;
+  // 快捷词类型：text 插入文本 / tool 调用编辑器工具
+  kind: string;
+  // 工具动作 ID（kind 为 tool 时生效）
+  tool_action: string;
   created_at: string;
   updated_at: string;
 }

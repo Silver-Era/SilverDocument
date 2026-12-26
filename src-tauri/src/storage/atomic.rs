@@ -3,8 +3,9 @@ use crate::infra::id::new_id;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{self, ErrorKind, Write};
 use std::path::Path;
+use std::time::Duration;
 
 // 读取 JSON 文件
 pub fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, AppError> {
@@ -57,6 +58,64 @@ pub fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), AppError> {
     if let Err(err) = fs::rename(&temp_path, path) {
         let _ = fs::remove_file(&temp_path);
         return Err(AppError::io(path, err));
+    }
+    Ok(())
+}
+
+// 递归删除目录：优先使用标准库，遇 Windows 目录非空/占用错误时逐项重试清理
+pub fn remove_dir_all_retry(path: &Path) -> io::Result<()> {
+    // 先尝试标准库递归删除
+    match fs::remove_dir_all(path) {
+        Ok(()) => return Ok(()),
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(_) => {}
+    }
+    // 若目录已不存在则视为成功
+    if !path.exists() {
+        return Ok(());
+    }
+    // 逐项删除目录内容，带短暂重试以兼容文件系统短暂占用
+    let entries = match fs::read_dir(path) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let entry_path = entry.path();
+        let file_type = entry.file_type()?;
+        // 子目录递归删除，普通文件重试删除
+        if file_type.is_dir() {
+            remove_dir_all_retry(&entry_path)?;
+        } else {
+            remove_file_retry(&entry_path)?;
+        }
+    }
+    // 删除空目录本身，失败时短暂重试
+    for attempt in 0..8 {
+        match fs::remove_dir(path) {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(_) if attempt < 7 => {
+                std::thread::sleep(Duration::from_millis(20 * (attempt + 1)));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
+}
+
+// 删除单个文件，遇占用时短暂重试
+fn remove_file_retry(path: &Path) -> io::Result<()> {
+    for attempt in 0..8 {
+        match fs::remove_file(path) {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(_) if attempt < 7 => {
+                std::thread::sleep(Duration::from_millis(20 * (attempt + 1)));
+            }
+            Err(err) => return Err(err),
+        }
     }
     Ok(())
 }

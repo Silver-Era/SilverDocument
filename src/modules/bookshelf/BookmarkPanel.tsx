@@ -6,7 +6,7 @@ import {
   bookmark_update,
   type BookmarkUpdateInput,
 } from "../../shared/ipc/bookmark";
-import type { Bookmark } from "../../shared/ipc/types";
+import type { Bookmark, DocumentSummary } from "../../shared/ipc/types";
 import { use_now } from "../../shared/hooks/use_now";
 import {
   compute_countdown,
@@ -23,16 +23,28 @@ const BOOKMARK_COLORS = ["#4f6b86", "#2f7d5b", "#c45c5c", "#b7791f", "#7c5cbf", 
 interface BookmarkPanelProps {
   book_id: string;
   bookmarks: Bookmark[];
+  // 当前书籍文档摘要（用于解析书签挂载文档的直达标题）
+  documents: DocumentSummary[];
+  // 点击书签下拉文档直达链接时打开对应文档
+  on_open_document: (document_id: string) => void;
   // 书签发生变化后的刷新回调
   on_refresh: () => Promise<void> | void;
 }
 
 // 书籍级书签管理面板：定义、编辑、删除与实时倒计时展示
-export default function BookmarkPanel({ book_id, bookmarks, on_refresh }: BookmarkPanelProps) {
+export default function BookmarkPanel({
+  book_id,
+  bookmarks,
+  documents,
+  on_open_document,
+  on_refresh,
+}: BookmarkPanelProps) {
   // 定时刷新当前时间，自动驱动倒计时计算
   const now = use_now(30000);
   // 正在编辑的书签 ID（空表示新建）
   const [editing_id, set_editing_id] = useState<string | null>(null);
+  // 当前展开文档下拉列表的书签 ID 集合
+  const [expanded_ids, set_expanded_ids] = useState<Set<string>>(() => new Set());
   // 表单字段
   const [name, set_name] = useState("");
   const [tags_input, set_tags_input] = useState("");
@@ -46,10 +58,28 @@ export default function BookmarkPanel({ book_id, bookmarks, on_refresh }: Bookma
   const [busy, set_busy] = useState(false);
   const [error, set_error] = useState<string | null>(null);
 
-  // 切换书籍时重置表单
+  // 切换书籍时重置表单与展开状态
   useEffect(() => {
     reset_form();
+    set_expanded_ids(new Set());
   }, [book_id]);
+
+  // 切换书签文档下拉列表展开状态
+  function toggle_document_dropdown(bookmark_id: string) {
+    set_expanded_ids((previous) => {
+      const next = new Set(previous);
+      if (next.has(bookmark_id))
+        next.delete(bookmark_id);
+      else
+        next.add(bookmark_id);
+      return next;
+    });
+  }
+
+  // 解析挂载文档的标题（失效文档给出兜底名称）
+  function document_title(document_id: string): string {
+    return documents.find((item) => item.id === document_id)?.title || "已失效文档";
+  }
 
   // 重置新建表单
   function reset_form() {
@@ -331,6 +361,7 @@ export default function BookmarkPanel({ book_id, bookmarks, on_refresh }: Bookma
                   : null;
             const kind_label =
               bookmark.kind === "countdown" ? "倒计时" : bookmark.kind === "countup" ? "正计时" : "标签";
+            const dropdown_open = expanded_ids.has(bookmark.id);
             return (
               <div
                 key={bookmark.id}
@@ -376,7 +407,17 @@ export default function BookmarkPanel({ book_id, bookmarks, on_refresh }: Bookma
                   <p className="bookmark-description">{bookmark.description}</p>
                 )}
                 <div className="bookmark-card-footer">
-                  <span className="muted-text">已挂载 {bookmark.document_ids.length} 篇文档</span>
+                  <button
+                    type="button"
+                    className="bookmark-dropdown-toggle"
+                    aria-expanded={dropdown_open}
+                    data-bookmark-dropdown={bookmark.id}
+                    title="展开或收起已挂载文档的直达链接列表"
+                    onClick={() => toggle_document_dropdown(bookmark.id)}
+                  >
+                    <span>已挂载 {bookmark.document_ids.length} 篇文档</span>
+                    <span className="bookmark-dropdown-caret">{dropdown_open ? "▴" : "▾"}</span>
+                  </button>
                   <span className="bookmark-card-actions">
                     <button
                       type="button"
@@ -396,6 +437,33 @@ export default function BookmarkPanel({ book_id, bookmarks, on_refresh }: Bookma
                     </button>
                   </span>
                 </div>
+                {dropdown_open && (
+                  <div className="bookmark-document-dropdown" role="list" aria-label={`${bookmark.name} 相关文档`}>
+                    {bookmark.document_ids.length === 0 ? (
+                      <p className="muted-text bookmark-document-empty">暂未挂载文档</p>
+                    ) : (
+                      bookmark.document_ids.map((document_id) => (
+                        <button
+                          key={document_id}
+                          type="button"
+                          role="listitem"
+                          className="bookmark-document-link"
+                          title={`打开文档《${document_title(document_id)}》`}
+                          onClick={() => {
+                            on_open_document(document_id);
+                            toggle_document_dropdown(bookmark.id);
+                          }}
+                        >
+                          <span className="bookmark-document-badge">文</span>
+                          <span className="bookmark-document-title">
+                            {document_title(document_id)}
+                          </span>
+                          <span className="bookmark-document-go">打开 ›</span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
               </div>
             );
           })

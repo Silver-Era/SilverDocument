@@ -49,12 +49,26 @@
   gap: 12px;
 }
 
+.keybinding-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
 .keybinding-group h3 {
-  margin: 0 0 4px;
+  margin: 0;
   color: var(--color-muted);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
+}
+
+.keybinding-group-reset {
+  padding: 0;
+  color: var(--color-accent);
+  font-size: 11px;
 }
 
 .keybinding-list {
@@ -65,7 +79,7 @@
 
 .keybinding-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 150px 52px 42px;
+  grid-template-columns: minmax(0, 1fr) 150px 52px auto auto;
   align-items: center;
   gap: 8px;
   padding: 5px 8px;
@@ -130,4 +144,9 @@
 .keybinding-row .text-button {
   font-size: 11px;
   text-align: right;
+  white-space: nowrap;
+}
+
+.keybinding-row-reset {
+  color: var(--color-accent);
 }

@@ -163,6 +163,52 @@ pub fn reset_keybindings(state: &AppState) -> Result<Vec<Keybinding>, AppError> 
     Ok(default_keybindings())
 }
 
+// 局部恢复指定动作的默认快捷键（保留其他自定义动作）
+pub fn reset_keybindings_for_actions(
+    state: &AppState,
+    actions: Vec<String>,
+) -> Result<Vec<Keybinding>, AppError> {
+    // 空动作列表视为全部恢复默认
+    if actions.is_empty() {
+        return reset_keybindings(state);
+    }
+    let path = state.keybindings_file();
+    let defaults = default_keybindings();
+    let mut merged = list_keybindings(state)?;
+    for raw_action in actions {
+        let action = raw_action.trim();
+        // 校验动作必须存在于支持的集合
+        if !KEYBINDING_ACTIONS.contains(&action) {
+            return Err(AppError::Validation(format!(
+                "未知的快捷键动作：{raw_action}"
+            )));
+        }
+        let Some(default_entry) = defaults.iter().find(|item| item.action == action) else {
+            continue;
+        };
+        // 将目标动作键位恢复为默认值
+        if let Some(target) = merged.iter_mut().find(|item| item.action == action) {
+            target.keys = default_entry.keys.clone();
+        }
+    }
+    // 恢复后仍需保证全部键位不冲突
+    ensure_unique_keys(&merged)?;
+    // 若全部动作已与默认一致则删除配置文件
+    let all_default = merged.iter().all(|item| {
+        defaults
+            .iter()
+            .any(|default| default.action == item.action && default.keys == item.keys)
+    });
+    if all_default {
+        if path.exists() {
+            std::fs::remove_file(&path).map_err(|err| AppError::io(&path, err))?;
+        }
+        return Ok(defaults);
+    }
+    write_json_atomic(&path, &merged)?;
+    Ok(merged)
+}
+
 // 规范化并校验按键串（输出 ProseMirror keymap 格式，如 Mod-Shift-s）
 pub fn normalize_keys(raw: &str) -> Result<String, AppError> {
     let trimmed = raw.trim();

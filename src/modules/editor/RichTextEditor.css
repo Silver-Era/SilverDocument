@@ -91,9 +91,33 @@
   cursor: pointer;
 }
 
-.toolbar-button:hover {
+.toolbar-button-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+}
+
+.toolbar-button-icon .tool-icon {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
+.toolbar-button-busy {
+  opacity: 0.45;
+  cursor: progress;
+}
+
+.toolbar-button:hover:not(:disabled) {
   background: var(--color-paper);
   border-color: var(--color-border);
+}
+
+.toolbar-button:disabled {
+  cursor: progress;
 }
 
 .toolbar-button-active {
@@ -282,6 +306,20 @@
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.shortcut-picker-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--color-ink-soft);
+  font-size: 12px;
+}
+
+.shortcut-picker-tool .tool-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
 }
 
 .encrypt-dialog-overlay {

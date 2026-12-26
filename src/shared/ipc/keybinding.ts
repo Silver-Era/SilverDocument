@@ -11,7 +11,9 @@ export function keybinding_update(entries: Keybinding[]): Promise<Keybinding[]> 
   return invoke<Keybinding[]>("keybinding_update", { entries });
 }
 
-// 恢复默认编辑器快捷键配置
-export function keybinding_reset(): Promise<Keybinding[]> {
-  return invoke<Keybinding[]>("keybinding_reset");
+// 恢复默认编辑器快捷键配置（传入 actions 时仅局部恢复这些动作）
+export function keybinding_reset(actions?: string[]): Promise<Keybinding[]> {
+  return invoke<Keybinding[]>("keybinding_reset", {
+    actions: actions && actions.length > 0 ? actions : null,
+  });
 }

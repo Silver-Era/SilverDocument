@@ -4,7 +4,11 @@ import { build_asset_url } from "../../shared/utils/asset";
 import { highlight_code } from "../../shared/utils/code_highlight";
 import { format_size } from "../../shared/utils/format";
 import GalleryDisplay from "../editor/gallery_display";
-import { normalize_gallery_images, normalize_gallery_layout } from "../editor/gallery_utils";
+import {
+  normalize_gallery_collapsed,
+  normalize_gallery_images,
+  normalize_gallery_layout,
+} from "../editor/gallery_utils";
 
 // 宽松的 ProseMirror 节点结构
 interface AnyNode {
@@ -185,10 +189,16 @@ function render_block(node: AnyNode, key: string): ReactNode {
     case "gallery": {
       const layout = normalize_gallery_layout(node.attrs?.layout);
       const images = normalize_gallery_images(node.attrs?.images);
+      const collapsed = normalize_gallery_collapsed(node.attrs?.collapsed);
       return (
-        <div key={key} className="reader-gallery">
-          <GalleryDisplay images={images} layout={layout} />
-        </div>
+        <details key={key} className="reader-gallery" open={!collapsed}>
+          <summary className="reader-gallery-summary">
+            图集 · {images.length} 张图片
+          </summary>
+          <div className="reader-gallery-body">
+            <GalleryDisplay images={images} layout={layout} />
+          </div>
+        </details>
       );
     }
     case "attachment":

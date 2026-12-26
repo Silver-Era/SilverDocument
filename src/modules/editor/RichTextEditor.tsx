@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { JSONContent } from "@tiptap/core";
-import { EditorContent, useEditor, type Editor } from "@tiptap/react";
+import { EditorContent, useEditor } from "@tiptap/react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { asset_import } from "../../shared/ipc/asset";
 import { parse_app_error } from "../../shared/ipc/error";
@@ -14,16 +14,27 @@ import {
   event_to_keybinding,
   format_keybinding,
 } from "../../shared/utils/keybindings";
-import { split_shortcut_lines } from "../../shared/utils/shortcut_words";
+import { is_tool_shortcut_word, split_shortcut_lines } from "../../shared/utils/shortcut_words";
 import type { Keybinding, ProseMirrorDoc, ShortcutWord } from "../../shared/ipc/types";
 import { normalize_editor_content } from "./content_normalize";
 import {
+  EDITOR_AUTO_SCROLL_LINE_EVENT,
+  EDITOR_AUTO_SCROLL_LINE_STORAGE_KEY,
+  EDITOR_LINE_HEIGHT_PX,
   EDITOR_VISIBLE_LINES_EVENT,
   EDITOR_VISIBLE_LINES_STORAGE_KEY,
+  clamp_editor_auto_scroll_line,
   clamp_editor_visible_lines,
+  load_editor_auto_scroll_line,
   load_editor_visible_lines,
 } from "./editor_preferences";
 import { EDITOR_EXTENSIONS } from "./extensions";
+import {
+  EDITOR_TOOLS,
+  EDITOR_TOOL_MAP,
+  group_editor_tools,
+  type EditorToolMeta,
+} from "./editor_tools";
 import { asset_to_gallery_image, is_image_asset } from "./gallery_utils";
 import { ShortcutWords } from "./shortcut_words_extension";
 import "./RichTextEditor.css";
@@ -55,29 +66,44 @@ interface RichTextEditorProps {
   on_change: (content: ProseMirrorDoc) => void;
 }
 
-interface ToolbarButtonProps {
-  editor: Editor;
-  label: string;
+interface ToolbarToolButtonProps {
+  tool: EditorToolMeta;
   title: string;
   active?: boolean;
+  busy?: boolean;
   on_click: () => void;
 }
 
-// 工具栏按钮
-function ToolbarButton({ label, title, active, on_click }: ToolbarButtonProps) {
+// 工具栏工具按钮（图形化内置 SVG 图标）
+function ToolbarToolButton({ tool, title, active, busy, on_click }: ToolbarToolButtonProps) {
+  const class_name = [
+    "toolbar-button",
+    "toolbar-button-icon",
+    active ? "toolbar-button-active" : "",
+    busy ? "toolbar-button-busy" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
     <button
       type="button"
       title={title}
-      className={active ? "toolbar-button toolbar-button-active" : "toolbar-button"}
+      aria-label={tool.label}
+      data-tool-id={tool.id}
+      data-tool-label={tool.label}
+      className={class_name}
+      disabled={busy}
       // 防止点击工具栏时编辑器失去选区
       onMouseDown={(event) => event.preventDefault()}
       onClick={on_click}
     >
-      {label}
+      {tool.icon}
     </button>
   );
 }
+
+// 工具栏分组配置
+const TOOLBAR_GROUPS = group_editor_tools(EDITOR_TOOLS);
 
 // 富文本编辑器（TipTap / ProseMirror JSON）
 export default function RichTextEditor({ initial_content, on_change }: RichTextEditorProps) {
@@ -101,8 +127,16 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
   const [encrypting, set_encrypting] = useState(false);
   // 工具栏折叠状态（持久化到本地存储）
   const [toolbar_collapsed, set_toolbar_collapsed] = useState(load_toolbar_collapsed);
-  // 编辑模式下同时显示的正文行数（设置页可调）
+  // 屏幕可展示的正文行数上限（设置页可调）
   const [visible_lines, set_visible_lines] = useState(load_editor_visible_lines);
+  // 自动滚屏触发行（输入法活跃且光标后为空白时，到达该行向下滚动一行）
+  const [auto_scroll_line, set_auto_scroll_line] = useState<number>(() =>
+    load_editor_auto_scroll_line(undefined, load_editor_visible_lines()),
+  );
+  // 输入法是否处于活跃编辑状态
+  const composing_ref = useRef(false);
+  // 上一次触发自动滚屏的行号（同一行只滚动一次）
+  const last_scrolled_line_ref = useRef<number | null>(null);
   // 当前快捷键配置与查找映射
   const [keybindings, set_keybindings] = useState<Keybinding[]>(DEFAULT_KEYBINDINGS);
   const keybinding_map_ref = useRef(build_keybinding_map(DEFAULT_KEYBINDINGS));
@@ -114,23 +148,41 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
     [keybindings],
   );
 
-  // 监听编辑行数设置变化（设置页调整后实时生效）
+  // 监听编辑行数与自动滚屏设置变化（设置页调整后实时生效）
   useEffect(() => {
-    function handle_custom(event: Event) {
+    function handle_visible_custom(event: Event) {
       const detail = (event as CustomEvent<number>).detail;
-      if (typeof detail === "number")
-        set_visible_lines(clamp_editor_visible_lines(detail));
-      else
-        set_visible_lines(load_editor_visible_lines());
+      const next_visible = typeof detail === "number"
+        ? clamp_editor_visible_lines(detail)
+        : load_editor_visible_lines();
+      set_visible_lines(next_visible);
+      // 展示行数上限变小时同步收敛自动滚屏触发行
+      set_auto_scroll_line((previous) => clamp_editor_auto_scroll_line(previous, next_visible));
+    }
+    function handle_auto_scroll_custom(event: Event) {
+      const detail = (event as CustomEvent<number>).detail;
+      set_auto_scroll_line(() => {
+        const base_visible = load_editor_visible_lines();
+        if (typeof detail === "number")
+          return clamp_editor_auto_scroll_line(detail, base_visible);
+        return load_editor_auto_scroll_line(undefined, base_visible);
+      });
     }
     function handle_storage(event: StorageEvent) {
-      if (event.key === EDITOR_VISIBLE_LINES_STORAGE_KEY)
-        set_visible_lines(load_editor_visible_lines());
+      if (event.key === EDITOR_VISIBLE_LINES_STORAGE_KEY) {
+        const next_visible = load_editor_visible_lines();
+        set_visible_lines(next_visible);
+        set_auto_scroll_line((previous) => clamp_editor_auto_scroll_line(previous, next_visible));
+      } else if (event.key === EDITOR_AUTO_SCROLL_LINE_STORAGE_KEY) {
+        set_auto_scroll_line(load_editor_auto_scroll_line(undefined, load_editor_visible_lines()));
+      }
     }
-    window.addEventListener(EDITOR_VISIBLE_LINES_EVENT, handle_custom);
+    window.addEventListener(EDITOR_VISIBLE_LINES_EVENT, handle_visible_custom);
+    window.addEventListener(EDITOR_AUTO_SCROLL_LINE_EVENT, handle_auto_scroll_custom);
     window.addEventListener("storage", handle_storage);
     return () => {
-      window.removeEventListener(EDITOR_VISIBLE_LINES_EVENT, handle_custom);
+      window.removeEventListener(EDITOR_VISIBLE_LINES_EVENT, handle_visible_custom);
+      window.removeEventListener(EDITOR_AUTO_SCROLL_LINE_EVENT, handle_auto_scroll_custom);
       window.removeEventListener("storage", handle_storage);
     };
   }, []);
@@ -153,12 +205,6 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
       cancelled = true;
     };
   }, []);
-
-  // 生成带当前键位的工具栏提示
-  function key_title(action: string, label: string): string {
-    const keys = action_keys.get(action);
-    return keys ? `${label} (${format_keybinding(keys)})` : label;
-  }
 
   // 切换工具栏折叠状态并持久化偏好
   function toggle_toolbar() {
@@ -199,7 +245,10 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
   const editor_extensions = useMemo(
     () => [
       ...EDITOR_EXTENSIONS,
-      ShortcutWords.configure({ get_words: () => shortcut_words_ref.current }),
+      ShortcutWords.configure({
+        get_words: () => shortcut_words_ref.current,
+        run_tool: (tool_id: string) => key_action_ref.current(tool_id),
+      }),
     ],
     [],
   );
@@ -248,6 +297,85 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
     },
     [],
   );
+
+  // 输入法活跃时的自动滚屏：光标到达第 N 行、光标后当前文本块为空白时向下滚动一行
+  useEffect(() => {
+    if (!editor)
+      return;
+    const dom = editor.view.dom as HTMLElement;
+
+    // 计算并执行一次自动滚屏判定
+    function try_auto_scroll() {
+      if (!editor)
+        return;
+      const composing = composing_ref.current || editor.view.composing;
+      // 仅在输入法活跃编辑时触发自动滚屏
+      if (!composing)
+        return;
+      const selection = editor.state.selection;
+      // 仅处理折叠光标
+      if (!selection.empty)
+        return;
+      const host = dom.closest(".editor-content-host") as HTMLElement | null;
+      // 未找到编辑区滚动容器时跳过
+      if (!host)
+        return;
+      const coords = editor.view.coordsAtPos(selection.from);
+      const content_rect = dom.getBoundingClientRect();
+      // 按编辑区行高计算光标在文档中的行号（从 1 开始，不受滚动位置影响）
+      const line = Math.max(1, Math.floor((coords.top - content_rect.top) / EDITOR_LINE_HEIGHT_PX) + 1);
+      const effective_line = clamp_editor_auto_scroll_line(auto_scroll_line, visible_lines);
+      // 光标尚未到达触发行时清空上次滚动记录
+      if (line < effective_line) {
+        last_scrolled_line_ref.current = null;
+        return;
+      }
+      const $from = editor.state.doc.resolve(selection.from);
+      const after_cursor = $from.parent.textBetween(
+        $from.parentOffset,
+        $from.parent.content.size,
+        undefined,
+        "\ufffc",
+      );
+      // 光标后存在非空白内容时不自动滚屏
+      if (after_cursor.trim() !== "")
+        return;
+      // 同一行只向下滚动一次
+      if (last_scrolled_line_ref.current === line)
+        return;
+      const max_scroll = Math.max(0, host.scrollHeight - host.clientHeight);
+      if (max_scroll <= 0)
+        return;
+      host.scrollTop = Math.min(max_scroll, host.scrollTop + EDITOR_LINE_HEIGHT_PX);
+      last_scrolled_line_ref.current = line;
+    }
+
+    function handle_composition_start() {
+      composing_ref.current = true;
+    }
+
+    function handle_composition_end() {
+      composing_ref.current = false;
+      last_scrolled_line_ref.current = null;
+    }
+
+    function handle_composition_update() {
+      window.requestAnimationFrame(() => try_auto_scroll());
+    }
+
+    dom.addEventListener("compositionstart", handle_composition_start);
+    dom.addEventListener("compositionupdate", handle_composition_update);
+    dom.addEventListener("compositionend", handle_composition_end);
+    editor.on("update", try_auto_scroll);
+    editor.on("selectionUpdate", try_auto_scroll);
+    return () => {
+      dom.removeEventListener("compositionstart", handle_composition_start);
+      dom.removeEventListener("compositionupdate", handle_composition_update);
+      dom.removeEventListener("compositionend", handle_composition_end);
+      editor.off("update", try_auto_scroll);
+      editor.off("selectionUpdate", try_auto_scroll);
+    };
+  }, [editor, auto_scroll_line, visible_lines]);
 
   if (!editor)
     return <div className="editor-loading">编辑器准备中…</div>;
@@ -344,10 +472,16 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
     editor.chain().focus().extendMarkRange("link").setLink({ href: url.trim() }).run();
   }
 
-  // 从快捷键面板插入快捷词内容
+  // 从快捷词面板插入内容或调用绑定的编辑器工具
   function insert_shortcut_word(word: ShortcutWord) {
     if (!editor)
       return;
+    // 工具快捷词直接执行对应工具动作
+    if (is_tool_shortcut_word(word)) {
+      key_action_ref.current(word.tool_action);
+      set_shortcut_picker_open(false);
+      return;
+    }
     const lines = split_shortcut_lines(word.content);
     const nodes: Record<string, unknown>[] = [];
     lines.forEach((line, index) => {
@@ -459,6 +593,9 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
       case "inlineCode":
         editor.chain().focus().toggleCode().run();
         return true;
+      case "paragraph":
+        editor.chain().focus().setParagraph().run();
+        return true;
       case "heading1":
         editor.chain().focus().toggleHeading({ level: 1 }).run();
         return true;
@@ -512,6 +649,63 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
     }
   };
 
+  // 判断工具在当前选区是否处于激活状态
+  function is_tool_active(tool_id: string): boolean {
+    if (!editor)
+      return false;
+    switch (tool_id) {
+      case "paragraph":
+        return editor.isActive("paragraph");
+      case "heading1":
+        return editor.isActive("heading", { level: 1 });
+      case "heading2":
+        return editor.isActive("heading", { level: 2 });
+      case "heading3":
+        return editor.isActive("heading", { level: 3 });
+      case "bold":
+        return editor.isActive("bold");
+      case "italic":
+        return editor.isActive("italic");
+      case "underline":
+        return editor.isActive("underline");
+      case "strike":
+        return editor.isActive("strike");
+      case "highlight":
+        return editor.isActive("highlight");
+      case "inlineCode":
+        return editor.isActive("code");
+      case "link":
+        return editor.isActive("link");
+      case "bulletList":
+        return editor.isActive("bulletList");
+      case "orderedList":
+        return editor.isActive("orderedList");
+      case "blockquote":
+        return editor.isActive("blockquote");
+      case "codeBlock":
+        return editor.isActive("codeBlock");
+      case "shortcutWords":
+        return shortcut_picker_open;
+      default:
+        return false;
+    }
+  }
+
+  // 构造工具按钮提示（附带当前快捷键与导入状态）
+  function tool_title(tool: EditorToolMeta): string {
+    if (tool.id === "insertGallery" && inserting_gallery)
+      return "导入图片中…";
+    if (tool.id === "insertAttachment" && attaching)
+      return "导入中…";
+    const keys = action_keys.get(tool.id);
+    return keys ? `${tool.title} (${format_keybinding(keys)})` : tool.title;
+  }
+
+  // 执行指定工具动作（工具栏与快捷词共用）
+  function run_tool(tool_id: string): boolean {
+    return key_action_ref.current(tool_id);
+  }
+
   return (
     <div
       className="rich-editor"
@@ -537,170 +731,25 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
         </div>
       ) : (
       <div className="editor-toolbar" role="toolbar" aria-label="编辑工具栏">
-        <div className="toolbar-group">
-          <ToolbarButton
-            editor={editor}
-            label="撤销"
-            title={key_title("undo", "撤销")}
-            on_click={() => editor.chain().focus().undo().run()}
-          />
-          <ToolbarButton
-            editor={editor}
-            label="重做"
-            title={key_title("redo", "重做")}
-            on_click={() => editor.chain().focus().redo().run()}
-          />
-        </div>
-        <div className="toolbar-group">
-          <ToolbarButton
-            editor={editor}
-            label="正文"
-            title="正文段落"
-            active={editor.isActive("paragraph")}
-            on_click={() => editor.chain().focus().setParagraph().run()}
-          />
-          <ToolbarButton
-            editor={editor}
-            label="H1"
-            title={key_title("heading1", "一级标题")}
-            active={editor.isActive("heading", { level: 1 })}
-            on_click={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}
-          />
-          <ToolbarButton
-            editor={editor}
-            label="H2"
-            title={key_title("heading2", "二级标题")}
-            active={editor.isActive("heading", { level: 2 })}
-            on_click={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
-          />
-          <ToolbarButton
-            editor={editor}
-            label="H3"
-            title={key_title("heading3", "三级标题")}
-            active={editor.isActive("heading", { level: 3 })}
-            on_click={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
-          />
-        </div>
-        <div className="toolbar-group">
-          <ToolbarButton
-            editor={editor}
-            label="加粗"
-            title={key_title("bold", "加粗")}
-            active={editor.isActive("bold")}
-            on_click={() => editor.chain().focus().toggleBold().run()}
-          />
-          <ToolbarButton
-            editor={editor}
-            label="斜体"
-            title={key_title("italic", "斜体")}
-            active={editor.isActive("italic")}
-            on_click={() => editor.chain().focus().toggleItalic().run()}
-          />
-          <ToolbarButton
-            editor={editor}
-            label="下划线"
-            title={key_title("underline", "下划线")}
-            active={editor.isActive("underline")}
-            on_click={() => editor.chain().focus().toggleUnderline().run()}
-          />
-          <ToolbarButton
-            editor={editor}
-            label="删除线"
-            title={key_title("strike", "删除线")}
-            active={editor.isActive("strike")}
-            on_click={() => editor.chain().focus().toggleStrike().run()}
-          />
-          <ToolbarButton
-            editor={editor}
-            label="高亮"
-            title={key_title("highlight", "文本高亮")}
-            active={editor.isActive("highlight")}
-            on_click={() => editor.chain().focus().toggleHighlight().run()}
-          />
-          <ToolbarButton
-            editor={editor}
-            label="行内代码"
-            title={key_title("inlineCode", "行内代码")}
-            active={editor.isActive("code")}
-            on_click={() => editor.chain().focus().toggleCode().run()}
-          />
-          <ToolbarButton
-            editor={editor}
-            label="链接"
-            title={key_title("link", "插入或编辑链接")}
-            active={editor.isActive("link")}
-            on_click={handle_link}
-          />
-          <ToolbarButton
-            editor={editor}
-            label="清除格式"
-            title={key_title("clearFormat", "清除选中内容的全部格式与块样式")}
-            on_click={() => editor.chain().focus().unsetAllMarks().clearNodes().run()}
-          />
-        </div>
-        <div className="toolbar-group">
-          <ToolbarButton
-            editor={editor}
-            label="无序列表"
-            title={key_title("bulletList", "无序列表")}
-            active={editor.isActive("bulletList")}
-            on_click={() => editor.chain().focus().toggleBulletList().run()}
-          />
-          <ToolbarButton
-            editor={editor}
-            label="有序列表"
-            title={key_title("orderedList", "有序列表")}
-            active={editor.isActive("orderedList")}
-            on_click={() => editor.chain().focus().toggleOrderedList().run()}
-          />
-          <ToolbarButton
-            editor={editor}
-            label="引用"
-            title={key_title("blockquote", "引用")}
-            active={editor.isActive("blockquote")}
-            on_click={() => editor.chain().focus().toggleBlockquote().run()}
-          />
-          <ToolbarButton
-            editor={editor}
-            label="代码块"
-            title={key_title("codeBlock", "代码块")}
-            active={editor.isActive("codeBlock")}
-            on_click={() => editor.chain().focus().toggleCodeBlock().run()}
-          />
-          <ToolbarButton
-            editor={editor}
-            label="分隔线"
-            title={key_title("horizontalRule", "插入分隔线")}
-            on_click={() => editor.chain().focus().setHorizontalRule().run()}
-          />
-        </div>
-        <div className="toolbar-group">
-          <ToolbarButton
-            editor={editor}
-            label="快捷词"
-            title={key_title("shortcutWords", "打开快捷词列表，点击即可快速插入预定义内容")}
-            active={shortcut_picker_open}
-            on_click={() => set_shortcut_picker_open((value) => !value)}
-          />
-          <ToolbarButton
-            editor={editor}
-            label={inserting_gallery ? "导入图片中…" : "图集"}
-            title={key_title("insertGallery", "选择多张本地图片插入图集，支持九宫格/列表/滑动展示")}
-            on_click={() => void handle_insert_gallery()}
-          />
-          <ToolbarButton
-            editor={editor}
-            label={attaching ? "导入中…" : "插入附件"}
-            title={key_title("insertAttachment", "从本地选择源码/音频/视频等文件，拷贝入库并插入文档")}
-            on_click={() => void handle_attach()}
-          />
-          <ToolbarButton
-            editor={editor}
-            label="加密文本"
-            title={key_title("encryptText", "将选中的文本加密加锁（需设置独立密码）")}
-            on_click={handle_encrypt_click}
-          />
-        </div>
+        {TOOLBAR_GROUPS.map((group) => (
+          <div className="toolbar-group" key={group.name} role="group" aria-label={group.name}>
+            {group.items.map((tool) => (
+              <ToolbarToolButton
+                key={tool.id}
+                tool={tool}
+                title={tool_title(tool)}
+                active={is_tool_active(tool.id)}
+                busy={
+                  (tool.id === "insertGallery" && inserting_gallery) ||
+                  (tool.id === "insertAttachment" && attaching)
+                }
+                on_click={() => {
+                  run_tool(tool.id);
+                }}
+              />
+            ))}
+          </div>
+        ))}
         <button
           type="button"
           className="toolbar-collapse-button"
@@ -732,21 +781,36 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
             <p className="muted-text">暂未定义快捷词，请到「设置 → 快捷词」中添加。</p>
           ) : (
             <div className="shortcut-picker-list">
-              {shortcut_words.map((word) => (
-                <button
-                  key={word.id}
-                  type="button"
-                  className="shortcut-picker-item"
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => insert_shortcut_word(word)}
-                  title={word.description || word.content}
-                >
-                  <span className="shortcut-picker-trigger">{word.trigger}</span>
-                  <span className="shortcut-picker-content">
-                    {word.content.length > 48 ? `${word.content.slice(0, 48)}…` : word.content}
-                  </span>
-                </button>
-              ))}
+              {shortcut_words.map((word) => {
+                const tool_meta =
+                  word.kind === "tool" ? EDITOR_TOOL_MAP.get(word.tool_action) : undefined;
+                return (
+                  <button
+                    key={word.id}
+                    type="button"
+                    className="shortcut-picker-item"
+                    data-shortcut-kind={word.kind || "text"}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => insert_shortcut_word(word)}
+                    title={
+                      word.description ||
+                      (tool_meta ? `调用工具：${tool_meta.label}` : word.content)
+                    }
+                  >
+                    <span className="shortcut-picker-trigger">{word.trigger}</span>
+                    {tool_meta ? (
+                      <span className="shortcut-picker-tool">
+                        {tool_meta.icon}
+                        <span>{tool_meta.label}</span>
+                      </span>
+                    ) : (
+                      <span className="shortcut-picker-content">
+                        {word.content.length > 48 ? `${word.content.slice(0, 48)}…` : word.content}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>

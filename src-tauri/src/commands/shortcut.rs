@@ -17,12 +17,16 @@ pub fn shortcut_word_create(
     trigger: String,
     content: String,
     description: Option<String>,
+    kind: Option<String>,
+    tool_action: Option<String>,
 ) -> Result<ShortcutWord, AppError> {
     shortcut_service::create_shortcut_word(
         state.inner(),
         &trigger,
         &content,
         description.as_deref(),
+        kind.as_deref(),
+        tool_action.as_deref(),
     )
 }
 
@@ -34,6 +38,8 @@ pub fn shortcut_word_update(
     trigger: Option<String>,
     content: Option<String>,
     description: Option<String>,
+    kind: Option<String>,
+    tool_action: Option<String>,
 ) -> Result<ShortcutWord, AppError> {
     shortcut_service::update_shortcut_word(
         state.inner(),
@@ -41,6 +47,8 @@ pub fn shortcut_word_update(
         trigger.as_deref(),
         content.as_deref(),
         description.as_deref(),
+        kind.as_deref(),
+        tool_action.as_deref(),
     )
 }
 

@@ -37,7 +37,9 @@ import type {
 } from "../../shared/ipc/types";
 import { format_time } from "../../shared/utils/format";
 import { format_count } from "../../shared/utils/stats";
+import { build_asset_url } from "../../shared/utils/asset";
 import DocumentEditor from "../editor/DocumentEditor";
+import { book_cover_hash } from "./BookCover";
 import BookHomePage from "./BookHomePage";
 import BookmarkPanel from "./BookmarkPanel";
 import DocumentBookmarks from "./DocumentBookmarks";
@@ -247,6 +249,40 @@ function compute_node_position(
   return ratio < 0.5 ? "before" : "after";
 }
 
+// 预加载单张封面图片（加载完成或失败均视为完成）
+function preload_image(url: string): Promise<void> {
+  if (!url)
+    return Promise.resolve();
+  return new Promise((resolve) => {
+    const image = new Image();
+    let settled = false;
+    const finish = () => {
+      if (settled)
+        return;
+      settled = true;
+      resolve();
+    };
+    image.onload = finish;
+    image.onerror = finish;
+    image.src = url;
+    if (image.complete)
+      finish();
+  });
+}
+
+// 预加载书籍正面/背面/侧面自定义封面，全部完成后返回
+function preload_book_covers(book: Book | null): Promise<void> {
+  if (!book)
+    return Promise.resolve();
+  const urls = (["front", "back", "spine"] as const)
+    .map((side) => {
+      const hash = book_cover_hash(book, side);
+      return hash ? build_asset_url(hash) : "";
+    })
+    .filter((url) => url.length > 0);
+  return Promise.all(urls.map((url) => preload_image(url))).then(() => undefined);
+}
+
 // 书架视图：平级书籍拖拽排序 + 书籍内目录/文档树拖拽排序
 export default function BookshelfView({
   focus,
@@ -273,6 +309,10 @@ export default function BookshelfView({
   // 当前书籍的目录与文档
   const [directories, set_directories] = useState<DirectoryRecord[]>([]);
   const [documents, set_documents] = useState<DocumentSummary[]>([]);
+  // 当前书籍第一阶段加载状态（封面与目录优先加载）
+  const [book_primary_loading, set_book_primary_loading] = useState(false);
+  // 当前书籍封面与目录是否已完全加载（就绪后再加载文档正文与其他资源）
+  const [book_primary_ready, set_book_primary_ready] = useState(false);
   // 当前书籍的书签定义
   const [bookmarks, set_bookmarks] = useState<Bookmark[]>([]);
   // 当前书籍的文件链
@@ -455,12 +495,14 @@ export default function BookshelfView({
     void load_shelves();
   }, []);
 
-  // 加载当前书籍字数统计（目录与文档明细）
+  // 加载当前书籍字数统计（封面与目录就绪后再加载）
   useEffect(() => {
     if (!selected_book_id) {
       set_book_stats(null);
       return;
     }
+    if (!book_primary_ready)
+      return;
     let cancelled = false;
     stats_book(selected_book_id)
       .then((stats) => {
@@ -474,9 +516,9 @@ export default function BookshelfView({
     return () => {
       cancelled = true;
     };
-  }, [selected_book_id, stats_version]);
+  }, [selected_book_id, stats_version, book_primary_ready]);
 
-  // 切换书籍时加载内容并应用待选节点
+  // 切换书籍：第一阶段优先加载目录与封面，就绪后再触发第二阶段
   useEffect(() => {
     const pending = pending_node;
     set_pending_node(null);
@@ -488,30 +530,59 @@ export default function BookshelfView({
     set_documents([]);
     set_bookmarks([]);
     set_file_chain(null);
+    set_book_stats(null);
+    set_book_primary_ready(false);
+    set_book_primary_loading(false);
     // 切换书籍时恢复该书的目录折叠记忆
     set_expanded_map(
       selected_book_id ? load_expanded_map(window.localStorage, selected_book_id) : {},
     );
     if (!selected_book_id) {
-      set_directories([]);
-      set_documents([]);
-      set_bookmarks([]);
-      set_file_chain(null);
       set_reading_open(false);
       return;
     }
     let cancelled = false;
-    Promise.all([
-      directory_list(selected_book_id),
-      document_list(selected_book_id),
-      bookmark_list(selected_book_id),
-      file_chain_get(selected_book_id),
-    ])
-      .then(([dirs, docs, book_bookmarks, chain]) => {
+    set_book_primary_loading(true);
+    const target_book = books.find((book) => book.id === selected_book_id) ?? null;
+    (async () => {
+      try {
+        // 第一阶段：仅加载目录与文档摘要
+        const [dirs, docs] = await Promise.all([
+          directory_list(selected_book_id),
+          document_list(selected_book_id),
+        ]);
         if (cancelled)
           return;
         set_directories(dirs);
         set_documents(docs);
+        // 等待书籍封面图片全部加载完成（无自定义封面时立即完成）
+        await preload_book_covers(target_book);
+        if (cancelled)
+          return;
+        // 封面与目录全部就绪，允许第二阶段加载文档正文与其他资源
+        set_book_primary_ready(true);
+      } catch (err) {
+        if (!cancelled)
+          set_error(parse_app_error(err).message);
+      } finally {
+        if (!cancelled)
+          set_book_primary_loading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selected_book_id]);
+
+  // 第二阶段：封面与目录完全加载后再加载书签与文件链
+  useEffect(() => {
+    if (!selected_book_id || !book_primary_ready)
+      return;
+    let cancelled = false;
+    Promise.all([bookmark_list(selected_book_id), file_chain_get(selected_book_id)])
+      .then(([book_bookmarks, chain]) => {
+        if (cancelled)
+          return;
         set_bookmarks(book_bookmarks);
         set_file_chain(chain);
       })
@@ -522,7 +593,7 @@ export default function BookshelfView({
     return () => {
       cancelled = true;
     };
-  }, [selected_book_id]);
+  }, [selected_book_id, book_primary_ready]);
 
   // 选中目录变化时同步编辑草稿
   useEffect(() => {
@@ -532,13 +603,18 @@ export default function BookshelfView({
     }
   }, [selected_directory?.id, selected_directory?.name, selected_directory?.description]);
 
-  // 选中文档变化时加载完整正文
+  // 选中文档变化时加载完整正文（需等待封面与目录就绪）
   const selected_document_id = selected_node?.kind === "document" ? selected_node.id : null;
   useEffect(() => {
     set_doc_error(null);
     if (!selected_document_id) {
       set_loaded_document(null);
       set_doc_loading(false);
+      return;
+    }
+    if (!book_primary_ready) {
+      set_loaded_document(null);
+      set_doc_loading(true);
       return;
     }
     let cancelled = false;
@@ -560,7 +636,7 @@ export default function BookshelfView({
     return () => {
       cancelled = true;
     };
-  }, [selected_document_id]);
+  }, [selected_document_id, book_primary_ready]);
 
   // 选中节点位于折叠目录内时自动展开其祖先目录
   useEffect(() => {
@@ -824,6 +900,12 @@ export default function BookshelfView({
     } finally {
       set_busy(false);
     }
+  }
+
+  // 从书签下拉直达打开指定文档
+  function handle_open_document_from_bookmark(document_id: string) {
+    set_content_page("book");
+    set_selected_node({ kind: "document", id: document_id });
   }
 
   // 在指定目录下快捷新建文档并直接进入编辑
@@ -1356,6 +1438,8 @@ export default function BookshelfView({
                     <BookmarkPanel
                       book_id={selected_book.id}
                       bookmarks={bookmarks}
+                      documents={documents}
+                      on_open_document={handle_open_document_from_bookmark}
                       on_refresh={refresh_bookmarks}
                     />
                   ) : left_panel_tab === "chain" ? (
@@ -1570,6 +1654,7 @@ export default function BookshelfView({
                       directories={directories}
                       documents={documents}
                       stats={active_book_stats}
+                      toc_loading={book_primary_loading}
                       on_book_updated={handle_book_updated}
                       on_open_node={set_selected_node}
                     />

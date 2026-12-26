@@ -17,6 +17,8 @@ interface BookHomePageProps {
   directories: DirectoryRecord[];
   documents: DocumentSummary[];
   stats: BookStats | null;
+  // 目录是否仍在加载（优先加载封面与目录阶段）
+  toc_loading?: boolean;
   on_book_updated: (book: Book) => void;
   on_open_node: (node: { kind: "directory" | "document"; id: string }) => void;
 }
@@ -84,6 +86,7 @@ export default function BookHomePage({
   directories,
   documents,
   stats,
+  toc_loading = false,
   on_book_updated,
   on_open_node,
 }: BookHomePageProps) {
@@ -351,7 +354,11 @@ export default function BookHomePage({
             {directories.length} 个目录 · {documents.length} 篇文档
           </span>
         </div>
-        {tree.length === 0 ? (
+        {toc_loading && tree.length === 0 ? (
+          <p className="muted-text book-home-toc-empty" data-book-toc-loading="true">
+            正在加载书籍封面与目录…
+          </p>
+        ) : tree.length === 0 ? (
           <p className="muted-text book-home-toc-empty">
             这本书还没有目录或文档，可通过左侧目录面板的新建入口或目录条目的「＋文档」按钮创建。
           </p>

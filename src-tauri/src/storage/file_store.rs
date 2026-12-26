@@ -4,7 +4,7 @@ use crate::domain::model::{
 use crate::domain::validation::{ensure_supported_version, validate_document_content};
 use crate::infra::error::AppError;
 use crate::infra::id::validate_id;
-use crate::storage::atomic::{read_json, write_json_atomic};
+use crate::storage::atomic::{read_json, remove_dir_all_retry, write_json_atomic};
 use crate::storage::paths::LibraryPaths;
 use std::fs;
 use std::io::ErrorKind;
@@ -175,13 +175,11 @@ impl FileStore {
     // 删除书籍及其全部目录与文档文件
     pub fn delete_book(&self, book_id: &str) -> Result<(), AppError> {
         let dir = self.paths.book_dir(book_id)?;
-        match fs::remove_dir_all(&dir) {
-            Ok(()) => Ok(()),
-            Err(err) if err.kind() == ErrorKind::NotFound => {
-                Err(AppError::NotFound(format!("书籍不存在：{book_id}")))
-            }
-            Err(err) => Err(AppError::io(&dir, err)),
+        // 目录不存在视为书籍不存在
+        if !dir.exists() {
+            return Err(AppError::NotFound(format!("书籍不存在：{book_id}")));
         }
+        remove_dir_all_retry(&dir).map_err(|err| AppError::io(&dir, err))
     }
 
     // 保存目录元数据

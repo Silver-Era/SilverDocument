@@ -108,14 +108,16 @@ export default function KeybindingsPanel() {
     return () => window.removeEventListener("keydown", handle_keydown, true);
   }, [recording_action, busy]);
 
-  // 恢复默认快捷键
-  async function handle_reset() {
-    if (!window.confirm("确定将全部编辑器快捷键恢复为默认键位？"))
+  // 恢复默认快捷键（传入 actions 时仅局部恢复，空列表为全部恢复）
+  async function handle_reset_actions(actions: string[], label: string) {
+    if (!window.confirm(`确定将${label}恢复为默认键位？`))
       return;
     set_busy(true);
     set_error(null);
     try {
-      const list = await keybinding_reset();
+      const list = actions.length > 0
+        ? await keybinding_reset(actions)
+        : await keybinding_reset();
       set_bindings(Array.isArray(list) && list.length > 0 ? list : DEFAULT_KEYBINDINGS);
       set_recording_action(null);
     } catch (err) {
@@ -123,6 +125,11 @@ export default function KeybindingsPanel() {
     } finally {
       set_busy(false);
     }
+  }
+
+  // 恢复全部默认快捷键
+  async function handle_reset() {
+    await handle_reset_actions([], "全部编辑器快捷键");
   }
 
   // 正在录制的动作名称
@@ -179,53 +186,87 @@ export default function KeybindingsPanel() {
         <p className="muted-text">正在加载快捷键配置…</p>
       ) : (
         <div className="keybinding-groups">
-          {groups.map((group) => (
-            <section className="keybinding-group" key={group.name}>
-              <h3>{group.name}</h3>
-              <div className="keybinding-list">
-                {group.items.map((meta) => {
-                  const keys = keys_map.get(meta.action) ?? meta.default_keys;
-                  const customized = keys !== meta.default_keys;
-                  const is_recording = recording_action === meta.action;
-                  return (
-                    <div
-                      className={`keybinding-row${is_recording ? " keybinding-row-recording" : ""}`}
-                      key={meta.action}
+          {groups.map((group) => {
+            // 当前分组中已自定义的动作列表
+            const customized_actions = group.items
+              .filter((meta) => (keys_map.get(meta.action) ?? meta.default_keys) !== meta.default_keys)
+              .map((meta) => meta.action);
+            return (
+              <section className="keybinding-group" key={group.name}>
+                <div className="keybinding-group-head">
+                  <h3>{group.name}</h3>
+                  {customized_actions.length > 0 && (
+                    <button
+                      type="button"
+                      className="text-button keybinding-group-reset"
+                      title="仅将本分组内已自定义的快捷键恢复默认"
+                      onClick={() =>
+                        void handle_reset_actions(customized_actions, `「${group.name}」分组的自定义快捷键`)
+                      }
+                      disabled={busy}
                     >
-                      <div className="keybinding-info">
-                        <strong>{meta.label}</strong>
-                        <span>{meta.description}</span>
+                      本组恢复默认
+                    </button>
+                  )}
+                </div>
+                <div className="keybinding-list">
+                  {group.items.map((meta) => {
+                    const keys = keys_map.get(meta.action) ?? meta.default_keys;
+                    const customized = keys !== meta.default_keys;
+                    const is_recording = recording_action === meta.action;
+                    return (
+                      <div
+                        className={`keybinding-row${is_recording ? " keybinding-row-recording" : ""}`}
+                        key={meta.action}
+                      >
+                        <div className="keybinding-info">
+                          <strong>{meta.label}</strong>
+                          <span>{meta.description}</span>
+                        </div>
+                        <kbd
+                          className="keybinding-keys"
+                          title={
+                            customized
+                              ? `默认键位：${format_keybinding(meta.default_keys)}`
+                              : "默认键位"
+                          }
+                        >
+                          {is_recording ? "等待按键…" : format_keybinding(keys)}
+                        </kbd>
+                        <span className={`keybinding-tag${customized ? " keybinding-tag-custom" : ""}`}>
+                          {customized ? "自定义" : "默认"}
+                        </span>
+                        <button
+                          type="button"
+                          className="text-button"
+                          onClick={() => {
+                            set_error(null);
+                            set_recording_action(is_recording ? null : meta.action);
+                          }}
+                          disabled={busy}
+                        >
+                          {is_recording ? "取消" : "修改"}
+                        </button>
+                        {customized && (
+                          <button
+                            type="button"
+                            className="text-button keybinding-row-reset"
+                            title="仅恢复该动作的默认键位"
+                            onClick={() =>
+                              void handle_reset_actions([meta.action], `「${meta.label}」`)
+                            }
+                            disabled={busy}
+                          >
+                            恢复默认
+                          </button>
+                        )}
                       </div>
-                      <kbd
-                        className="keybinding-keys"
-                        title={
-                          customized
-                            ? `默认键位：${format_keybinding(meta.default_keys)}`
-                            : "默认键位"
-                        }
-                      >
-                        {is_recording ? "等待按键…" : format_keybinding(keys)}
-                      </kbd>
-                      <span className={`keybinding-tag${customized ? " keybinding-tag-custom" : ""}`}>
-                        {customized ? "自定义" : "默认"}
-                      </span>
-                      <button
-                        type="button"
-                        className="text-button"
-                        onClick={() => {
-                          set_error(null);
-                          set_recording_action(is_recording ? null : meta.action);
-                        }}
-                        disabled={busy}
-                      >
-                        {is_recording ? "取消" : "修改"}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })}
         </div>
       )}
     </div>

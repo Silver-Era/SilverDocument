@@ -1,19 +1,28 @@
-// 编辑器显示偏好：编辑模式下同时显示的正文行数
+// 编辑器显示偏好：屏幕可展示行数上限、自动滚屏触发行与正文行高
 
-// 默认同时显示行数
+// 默认屏幕可展示行数上限
 export const DEFAULT_EDITOR_VISIBLE_LINES = 12;
-// 允许设置的最小/最大行数
+// 允许设置的最小/最大屏幕可展示行数上限
 export const MIN_EDITOR_VISIBLE_LINES = 3;
 export const MAX_EDITOR_VISIBLE_LINES = 60;
+// 默认自动滚屏触发行
+export const DEFAULT_EDITOR_AUTO_SCROLL_LINE = 8;
+// 自动滚屏触发行允许范围
+export const MIN_EDITOR_AUTO_SCROLL_LINE = 1;
+export const MAX_EDITOR_AUTO_SCROLL_LINE = 60;
+// 编辑区单行像素高度（与 CSS 变量 --editor-line-px 保持一致）
+export const EDITOR_LINE_HEIGHT_PX = 27;
 // 本地存储键
 export const EDITOR_VISIBLE_LINES_STORAGE_KEY = "silverdocument:editor-visible-lines";
+export const EDITOR_AUTO_SCROLL_LINE_STORAGE_KEY = "silverdocument:editor-auto-scroll-line";
 // 偏好变更广播事件
 export const EDITOR_VISIBLE_LINES_EVENT = "silverdocument:editor-visible-lines-changed";
+export const EDITOR_AUTO_SCROLL_LINE_EVENT = "silverdocument:editor-auto-scroll-line-changed";
 
 // 存储接口（便于测试注入）
 export type PreferenceStorage = Pick<Storage, "getItem" | "setItem">;
 
-// 将任意输入收敛到合法行数范围
+// 将任意输入收敛到合法屏幕展示行数范围
 export function clamp_editor_visible_lines(value: number): number {
   if (!Number.isFinite(value))
     return DEFAULT_EDITOR_VISIBLE_LINES;
@@ -23,7 +32,23 @@ export function clamp_editor_visible_lines(value: number): number {
   );
 }
 
-// 读取编辑模式下同时显示行数（缺失或非法时回落默认值）
+// 将自动滚屏触发行收敛到合法范围并限制不超过屏幕展示行数上限
+export function clamp_editor_auto_scroll_line(
+  value: number,
+  visible_lines: number = DEFAULT_EDITOR_VISIBLE_LINES,
+): number {
+  // 屏幕展示行数上限本身先收敛到合法范围
+  const upper = Math.max(
+    MIN_EDITOR_AUTO_SCROLL_LINE,
+    Math.min(MAX_EDITOR_AUTO_SCROLL_LINE, Math.round(visible_lines)),
+  );
+  // 非法输入回落默认触发行并与上限取较小值
+  if (!Number.isFinite(value))
+    return Math.min(DEFAULT_EDITOR_AUTO_SCROLL_LINE, upper);
+  return Math.min(upper, Math.max(MIN_EDITOR_AUTO_SCROLL_LINE, Math.round(value)));
+}
+
+// 读取屏幕可展示行数上限（缺失或非法时回落默认值）
 export function load_editor_visible_lines(storage?: PreferenceStorage): number {
   try {
     const target = storage ?? window.localStorage;
@@ -39,7 +64,7 @@ export function load_editor_visible_lines(storage?: PreferenceStorage): number {
   return DEFAULT_EDITOR_VISIBLE_LINES;
 }
 
-// 保存同时显示行数并广播给已挂载的编辑器
+// 保存屏幕可展示行数上限并广播给已挂载的编辑器
 export function save_editor_visible_lines(value: number, storage?: PreferenceStorage): number {
   const clamped = clamp_editor_visible_lines(value);
   try {
@@ -51,6 +76,47 @@ export function save_editor_visible_lines(value: number, storage?: PreferenceSto
   try {
     if (typeof window !== "undefined" && typeof window.dispatchEvent === "function")
       window.dispatchEvent(new CustomEvent(EDITOR_VISIBLE_LINES_EVENT, { detail: clamped }));
+  } catch {
+    // 忽略事件广播失败
+  }
+  return clamped;
+}
+
+// 读取自动滚屏触发行（缺失或非法时回落默认值）
+export function load_editor_auto_scroll_line(
+  storage?: PreferenceStorage,
+  visible_lines: number = DEFAULT_EDITOR_VISIBLE_LINES,
+): number {
+  try {
+    const target = storage ?? window.localStorage;
+    const raw = target.getItem(EDITOR_AUTO_SCROLL_LINE_STORAGE_KEY);
+    if (raw !== null && raw.trim() !== "") {
+      const numeric = Number(raw);
+      if (Number.isFinite(numeric))
+        return clamp_editor_auto_scroll_line(numeric, visible_lines);
+    }
+  } catch {
+    // 本地存储不可用时使用默认值
+  }
+  return clamp_editor_auto_scroll_line(DEFAULT_EDITOR_AUTO_SCROLL_LINE, visible_lines);
+}
+
+// 保存自动滚屏触发行并广播给已挂载的编辑器
+export function save_editor_auto_scroll_line(
+  value: number,
+  storage?: PreferenceStorage,
+  visible_lines: number = DEFAULT_EDITOR_VISIBLE_LINES,
+): number {
+  const clamped = clamp_editor_auto_scroll_line(value, visible_lines);
+  try {
+    const target = storage ?? window.localStorage;
+    target.setItem(EDITOR_AUTO_SCROLL_LINE_STORAGE_KEY, String(clamped));
+  } catch {
+    // 忽略存储失败
+  }
+  try {
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function")
+      window.dispatchEvent(new CustomEvent(EDITOR_AUTO_SCROLL_LINE_EVENT, { detail: clamped }));
   } catch {
     // 忽略事件广播失败
   }

@@ -310,7 +310,7 @@ pub struct Keybinding {
     pub keys: String,
 }
 
-// 应用级快捷词定义（触发词替换为预定义内容）
+// 应用级快捷词定义（触发词替换为预定义内容或调用编辑器工具）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShortcutWord {
     pub schema_version: u32,
@@ -318,8 +318,19 @@ pub struct ShortcutWord {
     pub trigger: String,
     pub content: String,
     pub description: String,
+    // 快捷词类型：text 插入文本 / tool 调用编辑器工具（旧数据默认 text）
+    #[serde(default = "default_shortcut_kind")]
+    pub kind: String,
+    // 工具动作 ID（kind 为 tool 时生效）
+    #[serde(default)]
+    pub tool_action: String,
     pub created_at: String,
     pub updated_at: String,
+}
+
+// 旧快捷词数据缺少类型字段时按文本快捷词兼容
+fn default_shortcut_kind() -> String {
+    "text".to_string()
 }
 
 // 书籍级文件链（有序链项集合）

@@ -3,6 +3,7 @@ import type { AssetMeta } from "../../shared/ipc/types";
 import {
   asset_to_gallery_image,
   is_image_asset,
+  normalize_gallery_collapsed,
   normalize_gallery_images,
   normalize_gallery_layout,
 } from "./gallery_utils";
@@ -53,5 +54,12 @@ describe("gallery_utils", () => {
       ]),
     ).toEqual([{ hash: "h1", name: "a.png", mime: "image/png", size: 1, ext: "png" }]);
     expect(normalize_gallery_images("bad")).toEqual([]);
+  });
+
+  it("normalizes collapsed state to boolean", () => {
+    expect(normalize_gallery_collapsed(true)).toBe(true);
+    expect(normalize_gallery_collapsed(false)).toBe(false);
+    expect(normalize_gallery_collapsed("true")).toBe(false);
+    expect(normalize_gallery_collapsed(undefined)).toBe(false);
   });
 });
