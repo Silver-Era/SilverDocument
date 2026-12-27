@@ -25,6 +25,7 @@ import {
   EDITOR_VISIBLE_LINES_STORAGE_KEY,
   clamp_editor_auto_scroll_line,
   clamp_editor_visible_lines,
+  compute_editor_line_number,
   load_editor_auto_scroll_line,
   load_editor_visible_lines,
 } from "./editor_preferences";
@@ -135,8 +136,8 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
   );
   // 输入法是否处于活跃编辑状态
   const composing_ref = useRef(false);
-  // 上一次触发自动滚屏的行号（同一行只滚动一次）
-  const last_scrolled_line_ref = useRef<number | null>(null);
+  // 已触发自动滚屏的行号集合（同一行只滚动一次）
+  const scrolled_lines_ref = useRef<Set<number>>(new Set());
   // 当前快捷键配置与查找映射
   const [keybindings, set_keybindings] = useState<Keybinding[]>(DEFAULT_KEYBINDINGS);
   const keybinding_map_ref = useRef(build_keybinding_map(DEFAULT_KEYBINDINGS));
@@ -322,12 +323,12 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
         return;
       const coords = editor.view.coordsAtPos(selection.from);
       const content_rect = dom.getBoundingClientRect();
-      // 按编辑区行高计算光标在文档中的行号（从 1 开始，不受滚动位置影响）
-      const line = Math.max(1, Math.floor((coords.top - content_rect.top) / EDITOR_LINE_HEIGHT_PX) + 1);
+      // 按编辑区行高计算光标在文档中的行号（四舍五入避免行边界浮点抖动，不受滚动位置影响）
+      const line = compute_editor_line_number(coords.top - content_rect.top);
       const effective_line = clamp_editor_auto_scroll_line(auto_scroll_line, visible_lines);
-      // 光标尚未到达触发行时清空上次滚动记录
+      // 光标回到触发行以下时清空已滚行记录
       if (line < effective_line) {
-        last_scrolled_line_ref.current = null;
+        scrolled_lines_ref.current.clear();
         return;
       }
       const $from = editor.state.doc.resolve(selection.from);
@@ -341,13 +342,13 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
       if (after_cursor.trim() !== "")
         return;
       // 同一行只向下滚动一次
-      if (last_scrolled_line_ref.current === line)
+      if (scrolled_lines_ref.current.has(line))
         return;
       const max_scroll = Math.max(0, host.scrollHeight - host.clientHeight);
       if (max_scroll <= 0)
         return;
       host.scrollTop = Math.min(max_scroll, host.scrollTop + EDITOR_LINE_HEIGHT_PX);
-      last_scrolled_line_ref.current = line;
+      scrolled_lines_ref.current.add(line);
     }
 
     function handle_composition_start() {
@@ -356,7 +357,6 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
 
     function handle_composition_end() {
       composing_ref.current = false;
-      last_scrolled_line_ref.current = null;
     }
 
     function handle_composition_update() {

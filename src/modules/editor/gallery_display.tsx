@@ -1,10 +1,17 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { build_asset_url } from "../../shared/utils/asset";
 import { format_size } from "../../shared/utils/format";
 import {
   carousel_aspect_ratio,
   carousel_drag_offset,
   carousel_swipe_target,
+  fit_image_size,
   type GalleryImage,
   type GalleryLayout,
 } from "./gallery_utils";
@@ -37,6 +44,7 @@ function GalleryMedia({
   className,
   on_load,
   eager = false,
+  image_style,
 }: {
   image: GalleryImage;
   className: string;
@@ -44,11 +52,17 @@ function GalleryMedia({
   on_load?: (natural_width: number, natural_height: number) => void;
   // 是否立即加载（滑动图集当前图片使用）
   eager?: boolean;
+  // 图片内联尺寸样式（滑动图集使用显式像素宽高保证完整展示）
+  image_style?: CSSProperties;
 }) {
   const url = image_url(image.hash);
   const name = image.name || "未命名图片";
   if (!url) {
-    return <span className={`gallery-placeholder ${className}`}>{image.ext?.toUpperCase() || "IMG"}</span>;
+    return (
+      <span className={`gallery-placeholder ${className}`} style={image_style}>
+        {image.ext?.toUpperCase() || "IMG"}
+      </span>
+    );
   }
   return (
     <img
@@ -57,6 +71,7 @@ function GalleryMedia({
       alt={name}
       draggable={false}
       loading={eager ? "eager" : "lazy"}
+      style={image_style}
       ref={(node) => {
         if (node && node.complete && node.naturalWidth > 0)
           on_load?.(node.naturalWidth, node.naturalHeight);
@@ -137,8 +152,8 @@ function GalleryLightbox({
 export default function GalleryDisplay({ images, layout, on_remove }: GalleryDisplayProps) {
   const [current, set_current] = useState(0);
   const [preview_index, set_preview_index] = useState<number | null>(null);
-  // 各图片加载后的原始宽高比（键为 哈希-索引）
-  const [ratio_map, set_ratio_map] = useState<Record<string, string>>({});
+  // 各图片加载后的原始宽高（键为 哈希-索引）
+  const [dimensions_map, set_dimensions_map] = useState<Record<string, { width: number; height: number }>>({});
   // 滑动视口实测宽度与高度上限（按像素显式计算高度，保证图片完整展示）
   const viewport_ref = useRef<HTMLDivElement | null>(null);
   const [viewport_width, set_viewport_width] = useState(0);
@@ -202,19 +217,27 @@ export default function GalleryDisplay({ images, layout, on_remove }: GalleryDis
 
   // 当前图片键与自适应视口宽高比
   const current_key = `${images[current]?.hash ?? ""}-${current}`;
-  const current_ratio = ratio_map[current_key] || String(Math.round(CAROUSEL_DEFAULT_RATIO * 10000) / 10000);
+  const current_dimensions = dimensions_map[current_key];
+  const current_ratio = current_dimensions
+    ? carousel_aspect_ratio(current_dimensions.width, current_dimensions.height) ||
+      String(Math.round(CAROUSEL_DEFAULT_RATIO * 10000) / 10000)
+    : String(Math.round(CAROUSEL_DEFAULT_RATIO * 10000) / 10000);
   const current_ratio_number = Number(current_ratio) || CAROUSEL_DEFAULT_RATIO;
   const desired_height = viewport_width > 0 ? viewport_width / current_ratio_number : 220;
   const carousel_height = Math.round(
     Math.min(viewport_limit, Math.max(CAROUSEL_MIN_HEIGHT, desired_height)),
   );
 
-  // 记录指定图片的原始宽高比
-  function record_ratio(key: string, natural_width: number, natural_height: number) {
-    const ratio = carousel_aspect_ratio(natural_width, natural_height);
-    if (!ratio)
+  // 记录指定图片的原始宽高
+  function record_dimensions(key: string, natural_width: number, natural_height: number) {
+    if (!Number.isFinite(natural_width) || !Number.isFinite(natural_height) || natural_width <= 0 || natural_height <= 0)
       return;
-    set_ratio_map((previous) => (previous[key] === ratio ? previous : { ...previous, [key]: ratio }));
+    set_dimensions_map((previous) => {
+      const existing = previous[key];
+      if (existing && existing.width === natural_width && existing.height === natural_height)
+        return previous;
+      return { ...previous, [key]: { width: natural_width, height: natural_height } };
+    });
   }
 
   // 切换滑动式索引（限制在合法范围）
@@ -372,15 +395,30 @@ export default function GalleryDisplay({ images, layout, on_remove }: GalleryDis
           >
             <div
               className={`gallery-carousel-track${dragging ? " gallery-carousel-track-dragging" : ""}`}
-              style={{ transform: `translateX(calc(-${current * 100}% + ${drag_offset}px))` }}
+              style={{
+                height: `${carousel_height}px`,
+                transform: `translateX(calc(-${current * 100}% + ${drag_offset}px))`,
+              }}
             >
               {images.map((image, index) => {
                 const key = `${image.hash}-${index}`;
+                const dimensions = dimensions_map[key];
+                const fitted = dimensions && viewport_width > 0
+                  ? fit_image_size(dimensions.width, dimensions.height, viewport_width, carousel_height)
+                  : null;
+                const image_style: CSSProperties | undefined = fitted
+                  ? { width: `${fitted.width}px`, height: `${fitted.height}px` }
+                  : undefined;
                 return (
-                  <div className="gallery-carousel-slide" key={key}>
+                  <div
+                    className="gallery-carousel-slide"
+                    key={key}
+                    style={{ height: `${carousel_height}px` }}
+                  >
                     <button
                       type="button"
                       className="gallery-carousel-media"
+                      style={{ height: `${carousel_height}px` }}
                       title={image.name || "查看图片"}
                       onClick={() => handle_slide_click(index)}
                     >
@@ -388,8 +426,9 @@ export default function GalleryDisplay({ images, layout, on_remove }: GalleryDis
                         image={image}
                         className="gallery-carousel-image"
                         eager={Math.abs(index - current) <= 1}
+                        image_style={image_style}
                         on_load={(natural_width, natural_height) =>
-                          record_ratio(key, natural_width, natural_height)
+                          record_dimensions(key, natural_width, natural_height)
                         }
                       />
                     </button>

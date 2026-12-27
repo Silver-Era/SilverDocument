@@ -5,6 +5,7 @@ import {
   carousel_aspect_ratio,
   carousel_drag_offset,
   carousel_swipe_target,
+  fit_image_size,
   is_image_asset,
   normalize_gallery_collapsed,
   normalize_gallery_images,
@@ -72,6 +73,20 @@ describe("gallery_utils", () => {
     expect(carousel_aspect_ratio(0, 900)).toBe("");
     expect(carousel_aspect_ratio(1200, Number.NaN)).toBe("");
     expect(carousel_aspect_ratio(-10, 10)).toBe("");
+  });
+
+  it("fits image size into viewport bounds while keeping aspect ratio", () => {
+    // 竖图 300×600 适配 600×464：受高度约束 → 232×464
+    expect(fit_image_size(300, 600, 600, 464)).toEqual({ width: 232, height: 464 });
+    // 横图 800×300 适配 600×464：受宽度约束 → 600×225
+    expect(fit_image_size(800, 300, 600, 464)).toEqual({ width: 600, height: 225 });
+    // 方图 400×400 适配 600×464：受高度约束 → 464×464
+    expect(fit_image_size(400, 400, 600, 464)).toEqual({ width: 464, height: 464 });
+    // 非法尺寸返回 null
+    expect(fit_image_size(0, 600, 600, 464)).toBeNull();
+    expect(fit_image_size(300, -1, 600, 464)).toBeNull();
+    expect(fit_image_size(300, 600, 0, 464)).toBeNull();
+    expect(fit_image_size(300, 600, 600, Number.NaN)).toBeNull();
   });
 
   it("computes carousel drag offset with edge resistance", () => {

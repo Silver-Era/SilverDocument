@@ -22,6 +22,16 @@ export const EDITOR_AUTO_SCROLL_LINE_EVENT = "silverdocument:editor-auto-scroll-
 // 存储接口（便于测试注入）
 export type PreferenceStorage = Pick<Storage, "getItem" | "setItem">;
 
+// 根据光标相对内容顶部偏移计算编辑区行号（从 1 开始，四舍五入避免行边界抖动）
+export function compute_editor_line_number(
+  top_offset: number,
+  line_height: number = EDITOR_LINE_HEIGHT_PX,
+): number {
+  if (!Number.isFinite(top_offset) || !Number.isFinite(line_height) || line_height <= 0)
+    return 1;
+  return Math.max(1, Math.round(top_offset / line_height) + 1);
+}
+
 // 将任意输入收敛到合法屏幕展示行数范围
 export function clamp_editor_visible_lines(value: number): number {
   if (!Number.isFinite(value))

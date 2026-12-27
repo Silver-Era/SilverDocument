@@ -50,6 +50,30 @@ export function normalize_gallery_collapsed(raw: unknown): boolean {
   return raw === true;
 }
 
+// 图片按比例完整展示后的像素尺寸
+export interface FittedImageSize {
+  width: number;
+  height: number;
+}
+
+// 按 contain 规则计算图片在给定最大宽高内的完整展示像素尺寸（非法参数返回 null）
+export function fit_image_size(
+  natural_width: number,
+  natural_height: number,
+  max_width: number,
+  max_height: number,
+): FittedImageSize | null {
+  if (!Number.isFinite(natural_width) || !Number.isFinite(natural_height) || natural_width <= 0 || natural_height <= 0)
+    return null;
+  if (!Number.isFinite(max_width) || !Number.isFinite(max_height) || max_width <= 0 || max_height <= 0)
+    return null;
+  const scale = Math.min(max_width / natural_width, max_height / natural_height);
+  return {
+    width: Math.max(1, Math.round(natural_width * scale)),
+    height: Math.max(1, Math.round(natural_height * scale)),
+  };
+}
+
 // 按图片原始宽高计算滑动视口宽高比（非法尺寸返回空串）
 export function carousel_aspect_ratio(width: number, height: number): string {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0)

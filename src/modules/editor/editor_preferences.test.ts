@@ -8,6 +8,7 @@ import {
   MIN_EDITOR_VISIBLE_LINES,
   clamp_editor_auto_scroll_line,
   clamp_editor_visible_lines,
+  compute_editor_line_number,
   load_editor_auto_scroll_line,
   load_editor_visible_lines,
   save_editor_auto_scroll_line,
@@ -73,5 +74,17 @@ describe("editor_preferences", () => {
     expect(saved).toBe(9);
     expect(storage.data[EDITOR_AUTO_SCROLL_LINE_STORAGE_KEY]).toBe("9");
     expect(save_editor_auto_scroll_line(30, storage, 10)).toBe(10);
+  });
+
+  it("computes stable editor line numbers across fractional boundaries", () => {
+    expect(compute_editor_line_number(0)).toBe(1);
+    expect(compute_editor_line_number(-12)).toBe(1);
+    expect(compute_editor_line_number(188.9999)).toBe(8);
+    expect(compute_editor_line_number(189.0001)).toBe(8);
+    expect(compute_editor_line_number(7 * 27 + 6)).toBe(8);
+    expect(compute_editor_line_number(216)).toBe(9);
+    expect(compute_editor_line_number(50, 27)).toBe(3);
+    expect(compute_editor_line_number(Number.NaN)).toBe(1);
+    expect(compute_editor_line_number(100, 0)).toBe(1);
   });
 });
