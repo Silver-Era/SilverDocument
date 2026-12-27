@@ -135,7 +135,9 @@ export default function SearchView({ on_open_result }: SearchViewProps) {
                     <span className={`kind-badge kind-${record.kind}`}>
                       {KIND_LABELS[record.kind] ?? record.kind}
                     </span>
-                    <span className="search-result-title">{record.title || "未命名"}</span>
+                    <span className="search-result-title">
+                      {record.title || (record.kind === "document" ? "未命名文档" : "未命名")}
+                    </span>
                     <span className="search-result-time">{format_time(record.updated_at)}</span>
                   </span>
                   {record.snippet && <span className="search-result-snippet">{record.snippet}</span>}

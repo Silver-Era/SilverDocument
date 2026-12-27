@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { NoteRecord, NoteSummary, ProseMirrorDoc } from "./types";
+import type { NoteRecord, NoteSummary, NoteTransferResult, ProseMirrorDoc } from "./types";
 
 // 获取小记摘要列表
 export function note_list(): Promise<NoteSummary[]> {
@@ -28,4 +28,19 @@ export function note_save(
 // 删除小记
 export function note_delete(id: string): Promise<void> {
   return invoke<void>("note_delete", { id });
+}
+
+// 将小记转入指定书籍成为一篇文档（keep_note 为 false 时删除原小记）
+export function note_transfer_to_book(
+  id: string,
+  book_id: string,
+  directory_id: string | null,
+  keep_note: boolean,
+): Promise<NoteTransferResult> {
+  return invoke<NoteTransferResult>("note_transfer_to_book", {
+    id,
+    book_id,
+    directory_id,
+    keep_note,
+  });
 }

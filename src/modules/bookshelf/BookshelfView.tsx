@@ -235,7 +235,7 @@ function NodeItem({
       >
         <span className="drag-handle" title="拖拽排序或移动到目录">⋮⋮</span>
         <span className="node-badge node-badge-document">文</span>
-        <span className="tree-label">{item.document.title}</span>
+        <span className="tree-label">{item.document.title || "未命名文档"}</span>
         {typeof document_words[item.id] === "number" && (
           <span className="tree-words" title="文档正文字数">
             {format_count(document_words[item.id])} 字
@@ -1010,7 +1010,7 @@ export default function BookshelfView({
       const created = await document_create(
         selected_book_id,
         context_parent_id,
-        new_doc_title.trim() || "未命名文档",
+        new_doc_title.trim(),
       );
       set_new_doc_title("");
       await refresh_book_content(selected_book_id);
@@ -1035,7 +1035,7 @@ export default function BookshelfView({
     set_busy(true);
     set_error(null);
     try {
-      const created = await document_create(selected_book_id, directory_id, "未命名文档");
+      const created = await document_create(selected_book_id, directory_id, "");
       await refresh_book_content(selected_book_id);
       // 展开目标目录并选中新建文档进入编辑器
       handle_toggle_expanded(directory_id, true);

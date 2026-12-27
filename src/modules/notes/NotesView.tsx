@@ -1,9 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { parse_app_error } from "../../shared/ipc/error";
 import { note_create, note_delete, note_list, note_load, note_save } from "../../shared/ipc/note";
-import type { NoteRecord, NoteSummary } from "../../shared/ipc/types";
+import type {
+  NoteRecord,
+  NoteSummary,
+  NoteTransferResult,
+  ProseMirrorDoc,
+} from "../../shared/ipc/types";
 import DocumentEditor from "../editor/DocumentEditor";
 import { format_time } from "../../shared/utils/format";
+import NoteTransferDialog from "./NoteTransferDialog";
 import "./NotesView.css";
 
 interface NotesViewProps {
@@ -27,8 +33,13 @@ export default function NotesView({ focus_note_id, on_focus_consumed }: NotesVie
   const [new_title, set_new_title] = useState("");
   // 操作进行中标记
   const [busy, set_busy] = useState(false);
-  // 错误提示
+  // 错误提示与操作成功提示
   const [error, set_error] = useState<string | null>(null);
+  const [notice, set_notice] = useState<string | null>(null);
+  // 待转入书籍的小记与弹窗状态
+  const [transfer_note, set_transfer_note] = useState<NoteRecord | null>(null);
+  // 当前编辑中的最新草稿（用于转入前先落盘）
+  const draft_ref = useRef<{ note_id: string; title: string; content: ProseMirrorDoc } | null>(null);
 
   // 加载小记列表
   async function load_notes() {
@@ -55,6 +66,7 @@ export default function NotesView({ focus_note_id, on_focus_consumed }: NotesVie
   // 选中小记变化时加载完整内容
   useEffect(() => {
     set_note_error(null);
+    draft_ref.current = null;
     if (!selected_id) {
       set_loaded_note(null);
       set_note_loading(false);
@@ -115,12 +127,67 @@ export default function NotesView({ focus_note_id, on_focus_consumed }: NotesVie
     }
   }
 
+  // 打开小记转入书籍弹窗（若为当前编辑小记，先保存最新草稿）
+  async function handle_open_transfer(note_id: string) {
+    set_error(null);
+    set_notice(null);
+    set_busy(true);
+    try {
+      let target: NoteRecord | null =
+        loaded_note && loaded_note.id === note_id ? loaded_note : null;
+      const draft = draft_ref.current;
+      // 当前小记存在未落盘草稿时先保存，确保转入的是最新内容
+      if (draft && draft.note_id === note_id) {
+        const saved = await note_save(note_id, draft.title, draft.content);
+        draft_ref.current = null;
+        target = saved;
+        set_loaded_note(saved);
+        set_notes((previous) =>
+          previous.map((item) =>
+            item.id === saved.id
+              ? { ...item, title: saved.title, updated_at: saved.updated_at }
+              : item,
+          ),
+        );
+      }
+      if (!target)
+        target = await note_load(note_id);
+      set_transfer_note(target);
+    } catch (err) {
+      set_error(parse_app_error(err).message);
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  // 处理小记转入书籍完成：刷新列表、提示结果并在删除原小记时清空选中
+  async function handle_transfer_finished(result: NoteTransferResult) {
+    const transferred = transfer_note;
+    set_transfer_note(null);
+    const note_title = transferred?.title || "未命名小记";
+    const document_title = result.document.title || "未命名文档";
+    set_notice(
+      `已将小记《${note_title}》转入书籍《${result.book_name}》，生成文档《${document_title}》` +
+        (result.note_deleted ? "；原小记已删除。" : "；原小记已保留。"),
+    );
+    if (result.note_deleted && transferred && selected_id === transferred.id) {
+      set_selected_id(null);
+      draft_ref.current = null;
+    }
+    await load_notes();
+  }
+
   // 当前选中小记摘要（保留引用避免未使用告警）
   const selected = notes.find((item) => item.id === selected_id) ?? null;
 
   return (
     <section className="notes-view">
       {error && <p className="view-error">{error}</p>}
+      {notice && (
+        <p className="note-transfer-notice" role="status" data-note-transfer-notice="true">
+          {notice}
+        </p>
+      )}
       <div className="notes-layout">
         <aside className="notes-list-panel">
           <div className="create-row">
@@ -161,6 +228,18 @@ export default function NotesView({ focus_note_id, on_focus_consumed }: NotesVie
                     <button
                       type="button"
                       className="icon-button"
+                      title="将小记转入书籍成为文档"
+                      disabled={busy}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void handle_open_transfer(note.id);
+                      }}
+                    >
+                      转书籍
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-button"
                       onClick={(event) => {
                         event.stopPropagation();
                         void handle_delete(note.id);
@@ -186,22 +265,40 @@ export default function NotesView({ focus_note_id, on_focus_consumed }: NotesVie
                 <p className="view-error">{note_error}</p>
               </div>
             ) : loaded_note && loaded_note.id === selected_id ? (
-              <DocumentEditor
-                key={loaded_note.id}
-                initial_title={loaded_note.title}
-                initial_content={loaded_note.content}
-                title_placeholder="未命名小记"
-                on_persist={async (title, content) => {
-                  const updated = await note_save(loaded_note.id, title, content);
-                  set_notes((previous) =>
-                    previous.map((item) =>
-                      item.id === updated.id
-                        ? { ...item, title: updated.title, updated_at: updated.updated_at }
-                        : item,
-                    ),
-                  );
-                }}
-              />
+              <>
+                <div className="note-editor-actions">
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    title="将当前小记转入指定书籍成为一篇文档"
+                    disabled={busy}
+                    data-note-transfer-open="true"
+                    onClick={() => void handle_open_transfer(loaded_note.id)}
+                  >
+                    转入书籍
+                  </button>
+                </div>
+                <DocumentEditor
+                  key={loaded_note.id}
+                  initial_title={loaded_note.title}
+                  initial_content={loaded_note.content}
+                  title_placeholder="未命名小记"
+                  on_draft_change={(title, content) => {
+                    draft_ref.current = { note_id: loaded_note.id, title, content };
+                  }}
+                  on_persist={async (title, content) => {
+                    const updated = await note_save(loaded_note.id, title, content);
+                    draft_ref.current = null;
+                    set_notes((previous) =>
+                      previous.map((item) =>
+                        item.id === updated.id
+                          ? { ...item, title: updated.title, updated_at: updated.updated_at }
+                          : item,
+                      ),
+                    );
+                  }}
+                />
+              </>
             ) : selected ? (
               <div className="editor-placeholder">
                 <h3>{selected.title || "未命名小记"}</h3>
@@ -220,6 +317,13 @@ export default function NotesView({ focus_note_id, on_focus_consumed }: NotesVie
           )}
         </section>
       </div>
+      {transfer_note && (
+        <NoteTransferDialog
+          note={transfer_note}
+          on_close={() => set_transfer_note(null)}
+          on_transferred={handle_transfer_finished}
+        />
+      )}
     </section>
   );
 }

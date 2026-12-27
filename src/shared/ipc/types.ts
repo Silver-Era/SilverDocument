@@ -239,6 +239,14 @@ export interface NoteSummary {
   updated_at: string;
 }
 
+// 小记转入书籍结果
+export interface NoteTransferResult {
+  document: DocumentRecord;
+  book_id: string;
+  book_name: string;
+  note_deleted: boolean;
+}
+
 // 附件元数据
 export interface AssetMeta {
   schema_version: number;

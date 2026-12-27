@@ -292,7 +292,7 @@ export default function FileChainPanel({
                   {item.kind === "document" ? "文" : "附"}
                 </span>
                 <span className="chain-item-text">
-                  <span className="chain-title">{item.title}</span>
+                  <span className="chain-title">{item.title || "未命名文档"}</span>
                   {item.anchor && <span className="chain-anchor">#{item.anchor}</span>}
                 </span>
               </button>
@@ -343,7 +343,7 @@ export default function FileChainPanel({
           </option>
           {candidates.map((doc) => (
             <option key={doc.id} value={doc.id}>
-              {doc.title}
+              {doc.title || "未命名文档"}
             </option>
           ))}
         </select>

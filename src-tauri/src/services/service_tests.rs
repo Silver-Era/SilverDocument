@@ -535,6 +535,137 @@ fn note_lifecycle_syncs_index_and_summaries() {
 }
 
 #[test]
+fn note_transfer_to_book_creates_documents_and_optionally_deletes_note() {
+    let (dir, state) = temp_state();
+    create_library_in(dir.path(), &state);
+    let (book_id, directory_id, note_id, content) = state
+        .with_session(|session| {
+            let book = book_service::create_book(session, "收容书")?;
+            let directory =
+                directory_service::create_directory(session, &book.id, None, "收容目录", None)?;
+            let note = note_service::create_note(session, "待转入小记")?;
+            let content = json!({
+                "type": "doc",
+                "content": [{
+                    "type": "paragraph",
+                    "content": [{ "type": "text", "text": "小记正文" }]
+                }]
+            });
+            note_service::save_note(session, &note.id, Some("小记标题".to_string()), content.clone())?;
+            Ok((book.id, directory.id, note.id, content))
+        })
+        .expect("准备转入数据失败");
+
+    // 第一次转入目录并保留原小记
+    let first = state
+        .with_session(|session| {
+            note_service::transfer_note_to_book(
+                session,
+                &note_id,
+                &book_id,
+                Some(directory_id.clone()),
+                true,
+            )
+        })
+        .expect("第一次转入失败");
+    assert_eq!(first.document.title, "小记标题");
+    assert_eq!(first.document.content, content);
+    assert_eq!(first.document.directory_id.as_deref(), Some(directory_id.as_str()));
+    assert_eq!(first.book_id, book_id);
+    assert_eq!(first.book_name, "收容书");
+    assert!(!first.note_deleted);
+    assert_eq!(
+        state
+            .with_session(note_service::list_notes)
+            .expect("列出小记失败")
+            .len(),
+        1
+    );
+
+    // 同一篇小记可再次插入到书籍根级，生成独立文档
+    let second = state
+        .with_session(|session| {
+            note_service::transfer_note_to_book(session, &note_id, &book_id, None, true)
+        })
+        .expect("第二次转入失败");
+    assert_ne!(second.document.id, first.document.id);
+    assert_eq!(second.document.directory_id, None);
+    assert!(!second.note_deleted);
+    assert_eq!(
+        state
+            .with_session(|session| document_service::list_documents(session, &book_id))
+            .expect("列出文档失败")
+            .len(),
+        2
+    );
+
+    // 第三次不保留原小记：插入后删除小记并同步索引
+    let third = state
+        .with_session(|session| {
+            note_service::transfer_note_to_book(session, &note_id, &book_id, None, false)
+        })
+        .expect("第三次转入失败");
+    assert!(third.note_deleted);
+    assert_ne!(third.document.id, second.document.id);
+    assert!(state
+        .with_session(note_service::list_notes)
+        .expect("列出小记失败")
+        .is_empty());
+    assert_eq!(
+        state
+            .with_session(|session| session.index.note_count())
+            .expect("统计小记索引失败"),
+        0
+    );
+    assert_eq!(
+        state
+            .with_session(|session| document_service::list_documents(session, &book_id))
+            .expect("列出文档失败")
+            .len(),
+        3
+    );
+
+    // 校验：不存在的小记与非法目录均拒绝且不产生残留文档
+    assert_error_code(
+        state.with_session(|session| {
+            note_service::transfer_note_to_book(session, "missing-note", &book_id, None, true)
+        }),
+        "not_found",
+    );
+    let other_book_id = state
+        .with_session(|session| book_service::create_book(session, "另一本书").map(|book| book.id))
+        .expect("创建另一本书失败");
+    let other_dir_id = state
+        .with_session(|session| {
+            directory_service::create_directory(session, &other_book_id, None, "他书目录", None)
+                .map(|directory| directory.id)
+        })
+        .expect("创建他书目录失败");
+    let fresh_note_id = state
+        .with_session(|session| note_service::create_note(session, "新小记").map(|note| note.id))
+        .expect("创建新小记失败");
+    assert_error_code(
+        state.with_session(|session| {
+            note_service::transfer_note_to_book(
+                session,
+                &fresh_note_id,
+                &book_id,
+                Some(other_dir_id),
+                true,
+            )
+        }),
+        "validation",
+    );
+    assert_eq!(
+        state
+            .with_session(|session| document_service::list_documents(session, &book_id))
+            .expect("列出文档失败")
+            .len(),
+        3
+    );
+}
+
+#[test]
 fn asset_import_copies_deduplicates_and_indexes() {
     let (dir, state) = temp_state();
     create_library_in(dir.path(), &state);

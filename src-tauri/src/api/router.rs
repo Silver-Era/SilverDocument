@@ -756,6 +756,33 @@ pub fn dispatch(
                 .with_session(|session| note_service::delete_note(session, id))
                 .map(|_| Value::Null),
         ),
+        ("POST", ["notes", id, "transfer"]) => match body_object(body) {
+            Ok(map) => {
+                let response: Result<ApiResponse, ApiResponse> = (|| {
+                    let book_id = required_str(&map, "book_id")?;
+                    let directory_id = optional_str(&map, "directory_id")?;
+                    // keep_note 缺省为 true（保留原小记）
+                    let keep_note = match map.get("keep_note") {
+                        None | Some(Value::Null) => true,
+                        Some(Value::Bool(value)) => *value,
+                        Some(_) => {
+                            return Err(ApiResponse::bad_request("字段 keep_note 必须是布尔值"))
+                        }
+                    };
+                    Ok(service_result(state.with_session(|session| {
+                        note_service::transfer_note_to_book(
+                            session,
+                            id,
+                            &book_id,
+                            directory_id,
+                            keep_note,
+                        )
+                    })))
+                })();
+                response.unwrap_or_else(|err| err)
+            }
+            Err(err) => err,
+        },
 
         // 附件
         ("POST", ["assets", "import"]) => match body_object(body) {

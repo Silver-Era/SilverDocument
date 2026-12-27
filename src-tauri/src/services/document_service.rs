@@ -84,14 +84,9 @@ pub fn save_document(
 ) -> Result<Document, AppError> {
     let book_id = find_document_book_id(session, id)?;
     let mut document = session.store.load_document(&book_id, id)?;
-    // 标题为空时回落为默认标题
+    // 标题允许为空，由界面以占位符展示
     if let Some(new_title) = title {
-        let normalized = normalize_optional_title(&new_title, "文档标题")?;
-        document.title = if normalized.is_empty() {
-            "未命名文档".to_string()
-        } else {
-            normalized
-        };
+        document.title = normalize_optional_title(&new_title, "文档标题")?;
     }
     validate_document_content(&content)?;
     document.content = content;

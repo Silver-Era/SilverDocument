@@ -186,7 +186,7 @@ fn save_and_load_document_roundtrip_with_directory_and_order() {
 #[test]
 fn new_document_defaults_empty_title_and_content() {
     let document = Document::new("book-id", None, "   ", 0).expect("构造文档失败");
-    assert_eq!(document.title, "未命名文档");
+    assert_eq!(document.title, "");
     assert_eq!(document.content["type"], "doc");
     assert_eq!(document.directory_id, None);
     assert_eq!(document.sort_order, 0);

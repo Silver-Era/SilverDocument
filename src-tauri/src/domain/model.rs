@@ -201,12 +201,8 @@ impl Document {
             id: new_id(),
             book_id: book_id.to_string(),
             directory_id,
-            // 空标题使用默认标题
-            title: if normalized_title.is_empty() {
-                "未命名文档".to_string()
-            } else {
-                normalized_title
-            },
+            // 空标题保持为空，由界面以“未命名文档”占位符展示
+            title: normalized_title,
             content: empty_document_content(),
             sort_order,
             created_at: now.clone(),
@@ -397,10 +393,16 @@ impl FileChainItem {
         let normalized_anchor = anchor
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty());
+        // 空标题在文件链与阅读窗使用默认占位名称
+        let display_title = if title.trim().is_empty() {
+            "未命名文档".to_string()
+        } else {
+            title.to_string()
+        };
         Ok(Self {
             id: new_id(),
             kind: "document".to_string(),
-            title: title.to_string(),
+            title: display_title,
             document_id: Some(document_id.to_string()),
             anchor: normalized_anchor,
             asset_hash: None,

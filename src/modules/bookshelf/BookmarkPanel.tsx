@@ -76,9 +76,12 @@ export default function BookmarkPanel({
     });
   }
 
-  // 解析挂载文档的标题（失效文档给出兜底名称）
+  // 解析挂载文档的标题（空标题使用占位名称，失效文档给出兜底名称）
   function document_title(document_id: string): string {
-    return documents.find((item) => item.id === document_id)?.title || "已失效文档";
+    const found = documents.find((item) => item.id === document_id);
+    if (!found)
+      return "已失效文档";
+    return found.title || "未命名文档";
   }
 
   // 重置新建表单

@@ -67,11 +67,11 @@ function TocRows({
             key={`document-${item.id}`}
             className="book-toc-row book-toc-row-document"
             style={{ paddingLeft: 8 + depth * 16 }}
-            title={`打开文档《${item.document.title}》`}
+            title={`打开文档《${item.document.title || "未命名文档"}》`}
             onClick={() => on_open_node({ kind: "document", id: item.id })}
           >
             <span className="book-toc-badge book-toc-badge-document">文</span>
-            <span className="book-toc-label">{item.document.title}</span>
+            <span className="book-toc-label">{item.document.title || "未命名文档"}</span>
             <span className="book-toc-open">打开</span>
           </button>
         ),

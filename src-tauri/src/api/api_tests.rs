@@ -179,6 +179,43 @@ fn dispatch_full_document_lifecycle_via_rest() {
     ));
     assert_eq!(saved_note["title"], "新灵感");
 
+    // 小记转入书籍：保留原小记
+    let transferred = assert_ok(dispatch(
+        &state,
+        "POST",
+        &format!("/api/v1/notes/{note_id}/transfer"),
+        "",
+        json!({ "book_id": book_id, "directory_id": directory_id, "keep_note": true })
+            .to_string()
+            .as_bytes(),
+    ));
+    assert_eq!(transferred["document"]["title"], "新灵感");
+    assert_eq!(transferred["document"]["directory_id"], json!(directory_id));
+    assert_eq!(transferred["book_name"], "改名书");
+    assert_eq!(transferred["note_deleted"], false);
+    let documents_after_transfer = assert_ok(dispatch(
+        &state,
+        "GET",
+        &format!("/api/v1/books/{book_id}/documents"),
+        "",
+        b"",
+    ));
+    assert_eq!(documents_after_transfer.as_array().expect("应返回数组").len(), 2);
+
+    // 小记转入书籍：不保留原小记（keep_note 缺省为 true，显式传 false）
+    let transferred_removed = assert_ok(dispatch(
+        &state,
+        "POST",
+        &format!("/api/v1/notes/{note_id}/transfer"),
+        "",
+        json!({ "book_id": book_id, "keep_note": false })
+            .to_string()
+            .as_bytes(),
+    ));
+    assert_eq!(transferred_removed["note_deleted"], true);
+    let notes_after_transfer = assert_ok(dispatch(&state, "GET", "/api/v1/notes", "", b""));
+    assert!(notes_after_transfer.as_array().expect("应返回数组").is_empty());
+
     // 关闭文档库
     assert_ok(dispatch(&state, "POST", "/api/v1/library/close", "", b""));
     let current = dispatch(&state, "GET", "/api/v1/library/current", "", b"");

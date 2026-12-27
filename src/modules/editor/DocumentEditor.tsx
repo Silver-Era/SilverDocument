@@ -13,6 +13,8 @@ interface DocumentEditorProps {
   initial_content: ProseMirrorDoc;
   title_placeholder?: string;
   on_persist: (title: string, content: ProseMirrorDoc) => Promise<void>;
+  // 编辑草稿变化回调（供外部在转入等操作前先落盘最新内容）
+  on_draft_change?: (title: string, content: ProseMirrorDoc) => void;
 }
 
 // 文档 / 小记通用编辑器：标题 + 富文本 + 自动保存与手动保存
@@ -21,6 +23,7 @@ export default function DocumentEditor({
   initial_content,
   title_placeholder = "未命名文档",
   on_persist,
+  on_draft_change,
 }: DocumentEditorProps) {
   // 标题受控状态
   const [title, set_title] = useState(initial_title);
@@ -58,6 +61,7 @@ export default function DocumentEditor({
   function handle_title_change(value: string) {
     set_title(value);
     title_ref.current = value;
+    on_draft_change?.(value, content_ref.current);
     mark_dirty();
   }
 
@@ -65,6 +69,7 @@ export default function DocumentEditor({
   function handle_content_change(content: ProseMirrorDoc) {
     content_ref.current = content;
     set_content_stats(count_content(content));
+    on_draft_change?.(title_ref.current, content);
     mark_dirty();
   }
 

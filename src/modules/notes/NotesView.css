@@ -81,3 +81,21 @@
   color: var(--color-muted);
   font-size: 12px;
 }
+
+.note-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.note-transfer-notice {
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid #b9d6c2;
+  border-radius: var(--radius-sm);
+  background: #eef8f1;
+  color: #2f6b45;
+  font-size: 12px;
+  line-height: 1.5;
+}
