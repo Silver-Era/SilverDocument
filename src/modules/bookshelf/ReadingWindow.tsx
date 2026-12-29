@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { parse_app_error } from "../../shared/ipc/error";
 import { document_load } from "../../shared/ipc/document";
 import type { DocumentRecord, FileChainItem } from "../../shared/ipc/types";
+import VideoPlayer from "../../shared/components/VideoPlayer";
 import { build_asset_url } from "../../shared/utils/asset";
 import { format_size } from "../../shared/utils/format";
 import DocumentReader from "./DocumentReader";
@@ -231,7 +232,7 @@ function AttachmentPreview({
   if (is_audio)
     return <audio className="reading-media-audio" controls src={url} preload="metadata" />;
   if (is_video)
-    return <video className="reading-media-video" controls src={url} preload="metadata" />;
+    return <VideoPlayer className="reading-media-video" src={url} />;
   if (is_image)
     return <img className="reading-media-image" src={url} alt={name} />;
   if (is_pdf && url)

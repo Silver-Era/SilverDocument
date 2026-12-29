@@ -9,6 +9,7 @@ import { Node, mergeAttributes } from "@tiptap/core";
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
 import { build_asset_url } from "../../shared/utils/asset";
 import { format_size } from "../../shared/utils/format";
+import VideoPlayer from "../../shared/components/VideoPlayer";
 import {
   ATTACHMENT_IMAGE_LAYOUTS,
   compute_image_placement,
@@ -90,7 +91,6 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
   // 记录图片/视频原始宽度，用于动态计算附件占用空间
   const [natural_width, set_natural_width] = useState(0);
   const image_ref = useRef<HTMLImageElement | null>(null);
-  const video_ref = useRef<HTMLVideoElement | null>(null);
   const card_ref = useRef<HTMLSpanElement | null>(null);
   // 拉拽缩放过程中的临时比例（松手后才写入节点属性）
   const [preview_scale, set_preview_scale] = useState<number | null>(null);
@@ -141,10 +141,7 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
     const image = image_ref.current;
     if (is_image && image && image.complete && image.naturalWidth > 0)
       set_natural_width(image.naturalWidth);
-    const video = video_ref.current;
-    if (is_video && video && video.videoWidth > 0)
-      set_natural_width(video.videoWidth);
-  }, [is_image, is_video, asset_url]);
+  }, [is_image, asset_url]);
 
   // 测量附件实际占用尺寸
   const measure_occupied = useCallback(() => {
@@ -512,15 +509,10 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
           <audio className="attachment-audio" controls src={asset_url} preload="metadata" />
         )}
         {is_video && asset_url && (
-          <video
-            ref={video_ref}
+          <VideoPlayer
             className="attachment-video"
-            controls
             src={asset_url}
-            preload="metadata"
-            onLoadedMetadata={(event) =>
-              set_natural_width(event.currentTarget.videoWidth)
-            }
+            on_loaded_metadata={(video) => set_natural_width(video.videoWidth)}
           />
         )}
         {is_image && asset_url && (

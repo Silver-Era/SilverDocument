@@ -305,11 +305,19 @@
   color: var(--color-muted);
 }
 
-.reader-attachment audio,
-.reader-attachment video {
+.reader-attachment audio {
   display: block;
   width: 280px;
   max-width: 100%;
+  max-height: 360px;
+}
+
+.reader-attachment .video-player {
+  width: 280px;
+  max-width: 100%;
+}
+
+.reader-attachment .video-player-video {
   max-height: 360px;
 }
 
@@ -343,6 +351,10 @@
 .reading-media-video {
   width: 100%;
   max-height: 520px;
+}
+
+.reading-media-video {
+  object-fit: contain;
 }
 
 .reading-media-image {

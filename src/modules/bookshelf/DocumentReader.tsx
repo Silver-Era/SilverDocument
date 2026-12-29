@@ -1,5 +1,6 @@
 import { createElement, useEffect, useRef, type ReactNode } from "react";
 import type { ProseMirrorDoc } from "../../shared/ipc/types";
+import VideoPlayer from "../../shared/components/VideoPlayer";
 import { build_asset_url } from "../../shared/utils/asset";
 import { highlight_code } from "../../shared/utils/code_highlight";
 import { format_size } from "../../shared/utils/format";
@@ -134,7 +135,7 @@ function ReaderAttachment({ attrs }: { attrs?: Record<string, unknown> }) {
         <span className="reader-attachment-meta">{format_size(size)}</span>
       </div>
       {is_audio && url && <audio controls src={url} preload="metadata" />}
-      {is_video && url && <video controls src={url} preload="metadata" />}
+      {is_video && url && <VideoPlayer src={url} />}
       {is_image && url && <img src={url} alt={name} />}
     </div>
   );
