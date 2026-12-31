@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FocusEvent as ReactFocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import {
   VIDEO_PLAYBACK_RATES,
   clamp_video_time,
@@ -6,6 +12,9 @@ import {
   jump_video_time,
 } from "../utils/video_controls";
 import "./VideoPlayer.css";
+
+// 长按空格时的临时加速倍率
+const SPACE_BOOST_RATE = 2;
 
 interface VideoPlayerProps {
   src: string;
@@ -17,20 +26,26 @@ interface VideoPlayerProps {
 
 // 通用视频播放器：进度拖动、重播、倍速、±5 秒跳转与播放暂停
 export default function VideoPlayer({ src, className, on_loaded_metadata }: VideoPlayerProps) {
+  const wrapper_ref = useRef<HTMLDivElement | null>(null);
   const video_ref = useRef<HTMLVideoElement | null>(null);
   const [playing, set_playing] = useState(false);
   const [current_time, set_current_time] = useState(0);
   const [duration, set_duration] = useState(0);
   const [rate, set_rate] = useState(1);
+  // 长按空格临时加速状态
+  const [boosting, set_boosting] = useState(false);
   // 拖动进度条时使用独立预览值，避免 timeupdate 覆盖滑块位置
   const [dragging, set_dragging] = useState(false);
   const [drag_value, set_drag_value] = useState(0);
+
+  // 当前实际播放倍率（长按空格时提升至 2×）
+  const active_rate = boosting ? SPACE_BOOST_RATE : rate;
 
   // 元数据加载后同步时长、倍速并通知外部
   function handle_metadata(video: HTMLVideoElement) {
     const next_duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
     set_duration(next_duration);
-    video.playbackRate = rate;
+    video.playbackRate = active_rate;
     on_loaded_metadata?.(video);
   }
 
@@ -41,6 +56,7 @@ export default function VideoPlayer({ src, className, on_loaded_metadata }: Vide
     set_duration(0);
     set_dragging(false);
     set_drag_value(0);
+    set_boosting(false);
     const video = video_ref.current;
     if (!video)
       return;
@@ -49,20 +65,23 @@ export default function VideoPlayer({ src, className, on_loaded_metadata }: Vide
       handle_metadata(video);
   }, [src]);
 
-  // 倍速变化时立即应用到视频
+  // 倍速或空格加速状态变化时立即应用到视频
   useEffect(() => {
     const video = video_ref.current;
     if (video)
-      video.playbackRate = rate;
-  }, [rate]);
+      video.playbackRate = active_rate;
+  }, [active_rate]);
 
   // 播放或暂停；播放结束后再次播放时从头回放
   async function toggle_play() {
     const video = video_ref.current;
     if (!video)
       return;
+    wrapper_ref.current?.focus();
     if (video.paused || video.ended) {
-      if (video.ended || (duration > 0 && video.currentTime >= duration - 0.05)) {
+      const effective_duration =
+        duration > 0 ? duration : Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+      if (video.ended || (effective_duration > 0 && video.currentTime >= effective_duration - 0.05)) {
         video.currentTime = 0;
         set_current_time(0);
       }
@@ -81,6 +100,7 @@ export default function VideoPlayer({ src, className, on_loaded_metadata }: Vide
     const video = video_ref.current;
     if (!video)
       return;
+    wrapper_ref.current?.focus();
     video.currentTime = 0;
     set_current_time(0);
     set_drag_value(0);
@@ -96,7 +116,13 @@ export default function VideoPlayer({ src, className, on_loaded_metadata }: Vide
     const video = video_ref.current;
     if (!video)
       return;
-    const next = clamp_video_time(seconds, duration);
+    const effective_duration =
+      duration > 0 ? duration : Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+    if (effective_duration <= 0)
+      return;
+    if (duration <= 0)
+      set_duration(effective_duration);
+    const next = clamp_video_time(seconds, effective_duration);
     video.currentTime = next;
     set_current_time(next);
     if (dragging)
@@ -105,8 +131,11 @@ export default function VideoPlayer({ src, className, on_loaded_metadata }: Vide
 
   // 相对当前时间跳转（±5 秒）
   function jump(delta: number) {
-    const base = dragging ? drag_value : current_time;
-    seek_to(jump_video_time(base, delta, duration));
+    const video = video_ref.current;
+    const base = dragging ? drag_value : video ? video.currentTime : current_time;
+    const effective_duration =
+      duration > 0 ? duration : video && Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+    seek_to(jump_video_time(base, delta, effective_duration));
   }
 
   // 切换倍速
@@ -116,7 +145,63 @@ export default function VideoPlayer({ src, className, on_loaded_metadata }: Vide
     set_rate(value);
     const video = video_ref.current;
     if (video)
-      video.playbackRate = value;
+      video.playbackRate = boosting ? SPACE_BOOST_RATE : value;
+  }
+
+  // 判断空格键事件是否应由播放器接管（避开下拉、按钮与文本输入控件）
+  function can_handle_space(event: ReactKeyboardEvent<HTMLDivElement>): boolean {
+    const target = event.target as HTMLElement | null;
+    if (!target)
+      return true;
+    if (target.closest("select, button, textarea"))
+      return false;
+    if (target instanceof HTMLInputElement && target.type !== "range")
+      return false;
+    return true;
+  }
+
+  // 长按空格加速播放
+  function handle_key_down(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.code !== "Space" && event.key !== " ")
+      return;
+    if (!can_handle_space(event))
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (boosting)
+      return;
+    set_boosting(true);
+    const video = video_ref.current;
+    if (video)
+      video.playbackRate = SPACE_BOOST_RATE;
+  }
+
+  // 松开空格恢复原倍速
+  function handle_key_up(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.code !== "Space" && event.key !== " ")
+      return;
+    if (!can_handle_space(event))
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!boosting)
+      return;
+    set_boosting(false);
+    const video = video_ref.current;
+    if (video)
+      video.playbackRate = rate;
+  }
+
+  // 焦点离开播放器时结束空格加速
+  function handle_blur(event: ReactFocusEvent<HTMLDivElement>) {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null))
+      return;
+    if (!boosting)
+      return;
+    set_boosting(false);
+    const video = video_ref.current;
+    if (video)
+      video.playbackRate = rate;
   }
 
   const display_time = dragging ? drag_value : current_time;
@@ -124,11 +209,18 @@ export default function VideoPlayer({ src, className, on_loaded_metadata }: Vide
 
   return (
     <div
-      className="video-player"
+      ref={wrapper_ref}
+      className={`video-player${boosting ? " video-player-boosting" : ""}`}
       data-video-player="true"
+      data-video-boosting={boosting ? "true" : "false"}
+      tabIndex={0}
+      title="点击画面播放/暂停；聚焦播放器后长按空格 2× 加速"
       onMouseDown={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
+      onKeyDown={handle_key_down}
+      onKeyUp={handle_key_up}
+      onBlur={handle_blur}
     >
       <video
         ref={video_ref}
@@ -136,7 +228,10 @@ export default function VideoPlayer({ src, className, on_loaded_metadata }: Vide
         src={src}
         preload="metadata"
         playsInline
-        onClick={() => void toggle_play()}
+        onClick={() => {
+          wrapper_ref.current?.focus();
+          void toggle_play();
+        }}
         onLoadedMetadata={(event) => handle_metadata(event.currentTarget)}
         onDurationChange={(event) => handle_metadata(event.currentTarget)}
         onTimeUpdate={(event) => {
@@ -150,6 +245,11 @@ export default function VideoPlayer({ src, className, on_loaded_metadata }: Vide
           set_current_time(duration > 0 ? duration : event.currentTarget.currentTime);
         }}
       />
+      {boosting && (
+        <span className="video-player-boost" data-video-boost="true">
+          {SPACE_BOOST_RATE}× 加速中
+        </span>
+      )}
       <div className="video-player-controls">
         <input
           type="range"

@@ -4,7 +4,7 @@ use crate::infra::id::new_id;
 use crate::services::library_service::LibrarySession;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 // 本地图片预览大小上限（字节）
@@ -199,6 +199,109 @@ pub fn asset_bytes(session: &mut LibrarySession, hash: &str) -> Result<(String, 
     let path = session.store.paths().asset_blob_file(hash, &meta.ext)?;
     let bytes = fs::read(&path).map_err(|err| AppError::io(&path, err))?;
     Ok((meta.mime, bytes))
+}
+
+// 附件 Range 请求解析结果
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ByteRange {
+    // 完整响应 200
+    Full,
+    // 部分响应 206（闭区间）
+    Partial { start: u64, end: u64 },
+    // 范围不可满足 416
+    Unsatisfiable,
+}
+
+// 解析 HTTP Range 请求头（仅支持单个 bytes 范围；非法格式按完整响应处理）
+pub fn resolve_byte_range(range_header: Option<&str>, total_len: u64) -> ByteRange {
+    let Some(raw) = range_header else {
+        return ByteRange::Full;
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return ByteRange::Full;
+    }
+    let Some(spec) = trimmed.strip_prefix("bytes=") else {
+        return ByteRange::Full;
+    };
+    // 多范围请求暂不支持，按完整响应处理
+    if spec.contains(',') {
+        return ByteRange::Full;
+    }
+    let Some((start_part, end_part)) = spec.split_once('-') else {
+        return ByteRange::Full;
+    };
+    let start_part = start_part.trim();
+    let end_part = end_part.trim();
+    if start_part.is_empty() && end_part.is_empty() {
+        return ByteRange::Full;
+    }
+    if total_len == 0 {
+        return ByteRange::Unsatisfiable;
+    }
+    // 后缀范围：bytes=-N
+    if start_part.is_empty() {
+        let Ok(suffix) = end_part.parse::<u64>() else {
+            return ByteRange::Full;
+        };
+        if suffix == 0 {
+            return ByteRange::Unsatisfiable;
+        }
+        let start = total_len.saturating_sub(suffix);
+        return ByteRange::Partial {
+            start,
+            end: total_len - 1,
+        };
+    }
+    let Ok(start) = start_part.parse::<u64>() else {
+        return ByteRange::Full;
+    };
+    if start >= total_len {
+        return ByteRange::Unsatisfiable;
+    }
+    // 开放结尾：bytes=N-
+    if end_part.is_empty() {
+        return ByteRange::Partial {
+            start,
+            end: total_len - 1,
+        };
+    }
+    let Ok(end) = end_part.parse::<u64>() else {
+        return ByteRange::Full;
+    };
+    if end < start {
+        return ByteRange::Unsatisfiable;
+    }
+    ByteRange::Partial {
+        start,
+        end: end.min(total_len - 1),
+    }
+}
+
+// 获取附件 MIME、二进制路径与总长度（供自定义协议支持 Range 请求）
+pub fn asset_media_info(
+    session: &mut LibrarySession,
+    hash: &str,
+) -> Result<(String, PathBuf, u64), AppError> {
+    let meta = session.store.load_asset_meta(hash)?;
+    let path = session.store.paths().asset_blob_file(hash, &meta.ext)?;
+    let metadata = fs::metadata(&path).map_err(|err| AppError::io(&path, err))?;
+    Ok((meta.mime, path, metadata.len()))
+}
+
+// 读取附件二进制文件的指定闭区间字节
+pub fn read_asset_slice(path: &Path, start: u64, end: u64) -> Result<Vec<u8>, AppError> {
+    if end < start {
+        return Ok(Vec::new());
+    }
+    let mut file = File::open(path).map_err(|err| AppError::io(path, err))?;
+    file.seek(SeekFrom::Start(start))
+        .map_err(|err| AppError::io(path, err))?;
+    let length = (end - start + 1) as usize;
+    let mut buffer = vec![0u8; length];
+    file.read_exact(&mut buffer)
+        .map_err(|err| AppError::io(path, err))?;
+    Ok(buffer)
 }
 
 // 列出指定书籍内全部文档引用的附件

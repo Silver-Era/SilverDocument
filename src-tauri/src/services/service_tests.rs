@@ -2292,6 +2292,50 @@ fn book_covers_set_clear_and_validate() {
 }
 
 #[test]
+fn byte_range_resolution_supports_seek_requests() {
+    use asset_service::{resolve_byte_range, ByteRange};
+    assert_eq!(resolve_byte_range(None, 1000), ByteRange::Full);
+    assert_eq!(resolve_byte_range(Some(""), 1000), ByteRange::Full);
+    assert_eq!(resolve_byte_range(Some("items=0-10"), 1000), ByteRange::Full);
+    assert_eq!(
+        resolve_byte_range(Some("bytes=0-99"), 1000),
+        ByteRange::Partial { start: 0, end: 99 }
+    );
+    assert_eq!(
+        resolve_byte_range(Some("bytes=900-"), 1000),
+        ByteRange::Partial { start: 900, end: 999 }
+    );
+    assert_eq!(
+        resolve_byte_range(Some("bytes=-100"), 1000),
+        ByteRange::Partial { start: 900, end: 999 }
+    );
+    assert_eq!(
+        resolve_byte_range(Some("bytes=0-9999"), 1000),
+        ByteRange::Partial { start: 0, end: 999 }
+    );
+    assert_eq!(
+        resolve_byte_range(Some("bytes=1000-"), 1000),
+        ByteRange::Unsatisfiable
+    );
+    assert_eq!(
+        resolve_byte_range(Some("bytes=50-10"), 1000),
+        ByteRange::Unsatisfiable
+    );
+    assert_eq!(
+        resolve_byte_range(Some("bytes=-0"), 1000),
+        ByteRange::Unsatisfiable
+    );
+    assert_eq!(
+        resolve_byte_range(Some("bytes=0-0"), 0),
+        ByteRange::Unsatisfiable
+    );
+    assert_eq!(
+        resolve_byte_range(Some("bytes=abc"), 1000),
+        ByteRange::Full
+    );
+}
+
+#[test]
 fn asset_import_bytes_and_local_image_preview() {
     use base64::Engine as _;
     let (dir, state) = temp_state();

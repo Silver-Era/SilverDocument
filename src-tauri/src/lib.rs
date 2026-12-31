@@ -14,29 +14,85 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .register_uri_scheme_protocol("silverasset", |ctx, request| {
             use tauri::http::{header, Response, StatusCode};
+            use crate::services::asset_service::{self, ByteRange};
             // 解析请求路径中的附件哈希
             let path = request.uri().path().trim_start_matches('/');
             let hash = path.split('/').next().unwrap_or_default();
+            // 读取客户端 Range 请求头，供视频/音频拖动跳转使用
+            let range_header = request
+                .headers()
+                .get(header::RANGE)
+                .and_then(|value| value.to_str().ok());
             let state = ctx.app_handle().state::<AppState>();
-            let loaded = state.with_session(|session| {
-                crate::services::asset_service::asset_bytes(session, hash)
-            });
-            match loaded {
-                Ok((mime, bytes)) => Response::builder()
-                    .status(StatusCode::OK)
-                    .header(header::CONTENT_TYPE, mime)
-                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-                    .body(bytes)
+            let loaded = state.with_session(|session| asset_service::asset_media_info(session, hash));
+            let error_response = |status: StatusCode| {
+                Response::builder()
+                    .status(status)
+                    .body(Vec::new())
                     .unwrap_or_else(|_| {
                         Response::builder()
                             .status(StatusCode::INTERNAL_SERVER_ERROR)
                             .body(Vec::new())
                             .expect("构造错误响应失败")
-                    }),
-                Err(_) => Response::builder()
-                    .status(StatusCode::NOT_FOUND)
-                    .body(Vec::new())
-                    .expect("构造未找到响应失败"),
+                    })
+            };
+            match loaded {
+                Ok((mime, file_path, total_len)) => {
+                    let base = Response::builder()
+                        .header(header::CONTENT_TYPE, mime)
+                        .header(header::ACCEPT_RANGES, "bytes")
+                        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                        .header(
+                            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+                            "Content-Range, Content-Length, Accept-Ranges",
+                        );
+                    match asset_service::resolve_byte_range(range_header, total_len) {
+                        ByteRange::Unsatisfiable => base
+                            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                            .header(header::CONTENT_RANGE, format!("bytes */{total_len}"))
+                            .body(Vec::new())
+                            .unwrap_or_else(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR)),
+                        ByteRange::Full => {
+                            // 空文件直接返回空响应体
+                            if total_len == 0 {
+                                return base
+                                    .status(StatusCode::OK)
+                                    .header(header::CONTENT_LENGTH, "0")
+                                    .body(Vec::new())
+                                    .unwrap_or_else(|_| {
+                                        error_response(StatusCode::INTERNAL_SERVER_ERROR)
+                                    });
+                            }
+                            match asset_service::read_asset_slice(&file_path, 0, total_len - 1) {
+                                Ok(bytes) => base
+                                    .status(StatusCode::OK)
+                                    .header(header::CONTENT_LENGTH, total_len.to_string())
+                                    .body(bytes)
+                                    .unwrap_or_else(|_| {
+                                        error_response(StatusCode::INTERNAL_SERVER_ERROR)
+                                    }),
+                                Err(_) => error_response(StatusCode::INTERNAL_SERVER_ERROR),
+                            }
+                        }
+                        ByteRange::Partial { start, end } => {
+                            match asset_service::read_asset_slice(&file_path, start, end) {
+                                Ok(bytes) => base
+                                    .status(StatusCode::PARTIAL_CONTENT)
+                                    .header(
+                                        header::CONTENT_RANGE,
+                                        format!("bytes {start}-{end}/{total_len}"),
+                                    )
+                                    .header(header::CONTENT_LENGTH, (end - start + 1).to_string())
+                                    .body(bytes)
+                                    .unwrap_or_else(|_| {
+                                        error_response(StatusCode::INTERNAL_SERVER_ERROR)
+                                    }),
+                                Err(_) => error_response(StatusCode::INTERNAL_SERVER_ERROR),
+                            }
+                        }
+                    }
+                }
+                Err(_) => error_response(StatusCode::NOT_FOUND),
             }
         })
         .setup(|app| {

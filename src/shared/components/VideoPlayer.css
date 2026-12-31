@@ -1,4 +1,5 @@
 .video-player {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -6,6 +7,26 @@
   border-radius: var(--radius-sm);
   background: #000;
   overflow: hidden;
+  outline: none;
+}
+
+.video-player:focus-visible {
+  box-shadow: 0 0 0 2px var(--color-accent);
+}
+
+.video-player-boost {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(24, 32, 42, 0.82);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .video-player-video {
