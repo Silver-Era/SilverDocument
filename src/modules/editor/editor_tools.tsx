@@ -1,5 +1,36 @@
 import type { ReactNode } from "react";
 
+// 生成的图片工具图标（存在时优先使用）
+const TOOL_ICON_MODULES = import.meta.glob("../../assets/tool_icons/*.png", {
+  eager: true,
+  query: "?url",
+  import: "default",
+}) as Record<string, string>;
+
+// 按工具 ID 索引图片图标地址
+const TOOL_ICON_URLS: Record<string, string> = {};
+for (const [path, url] of Object.entries(TOOL_ICON_MODULES)) {
+  const match = path.match(/([^/]+)\.png$/);
+  if (match)
+    TOOL_ICON_URLS[match[1]] = url;
+}
+
+// 构造图片工具图标（无对应图片时返回 null 以回退内置 SVG）
+function tool_image_icon(id: string): ReactNode | null {
+  const url = TOOL_ICON_URLS[id];
+  if (!url)
+    return null;
+  return (
+    <img
+      className="tool-icon"
+      src={url}
+      alt=""
+      aria-hidden="true"
+      draggable={false}
+    />
+  );
+}
+
 // 编辑器工具元数据（工具栏与快捷词工具选择共用）
 export interface EditorToolMeta {
   id: string;
@@ -32,8 +63,8 @@ function tool_icon(children: ReactNode): ReactNode {
   );
 }
 
-// 全部编辑器工具（顺序与工具栏展示顺序一致）
-export const EDITOR_TOOLS: EditorToolMeta[] = [
+// 编辑器工具基础定义（SVG 为图片资产缺失时的回退）
+const TOOL_DEFINITIONS: EditorToolMeta[] = [
   {
     id: "undo",
     label: "撤销",
@@ -219,6 +250,12 @@ export const EDITOR_TOOLS: EditorToolMeta[] = [
     icon: tool_icon(<><rect x="5" y="10" width="14" height="10" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></>),
   },
 ];
+
+// 全部编辑器工具（优先使用生成的图片资产，缺失时回退内置 SVG）
+export const EDITOR_TOOLS: EditorToolMeta[] = TOOL_DEFINITIONS.map((tool) => ({
+  ...tool,
+  icon: tool_image_icon(tool.id) ?? tool.icon,
+}));
 
 // 工具 ID 查找映射
 export const EDITOR_TOOL_MAP: Map<string, EditorToolMeta> = new Map(

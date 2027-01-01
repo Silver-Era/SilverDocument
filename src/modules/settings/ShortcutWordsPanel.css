@@ -207,8 +207,8 @@
 }
 
 .shortcut-tool-button .tool-icon {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   flex-shrink: 0;
 }
 
@@ -230,7 +230,7 @@
 }
 
 .shortcut-word-tool .tool-icon {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   flex-shrink: 0;
 }

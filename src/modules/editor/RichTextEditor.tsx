@@ -31,9 +31,7 @@ import {
 } from "./editor_preferences";
 import { EDITOR_EXTENSIONS } from "./extensions";
 import {
-  EDITOR_TOOLS,
   EDITOR_TOOL_MAP,
-  group_editor_tools,
   type EditorToolMeta,
 } from "./editor_tools";
 import { asset_to_gallery_image, is_image_asset } from "./gallery_utils";
@@ -75,7 +73,7 @@ interface ToolbarToolButtonProps {
   on_click: () => void;
 }
 
-// 工具栏工具按钮（图形化内置 SVG 图标）
+// 工具栏工具按钮（图形化工具图标）
 function ToolbarToolButton({ tool, title, active, busy, on_click }: ToolbarToolButtonProps) {
   const class_name = [
     "toolbar-button",
@@ -103,8 +101,32 @@ function ToolbarToolButton({ tool, title, active, busy, on_click }: ToolbarToolB
   );
 }
 
-// 工具栏分组配置
-const TOOLBAR_GROUPS = group_editor_tools(EDITOR_TOOLS);
+// 语雀式工具栏工具分组
+const STYLE_TOOL_IDS = ["paragraph", "heading1", "heading2", "heading3"];
+const HISTORY_TOOL_IDS = ["undo", "redo"];
+const FORMAT_TOOL_IDS = ["bold", "italic", "underline", "strike", "highlight", "inlineCode", "link"];
+const BLOCK_TOOL_IDS = ["bulletList", "orderedList", "blockquote", "codeBlock"];
+const MORE_TOOL_IDS = [
+  "clearFormat",
+  "horizontalRule",
+  "shortcutWords",
+  "insertGallery",
+  "insertAttachment",
+  "encryptText",
+];
+
+// 将工具 ID 解析为工具元数据（跳过不存在的项）
+function tools_by_ids(ids: string[]): EditorToolMeta[] {
+  return ids
+    .map((id) => EDITOR_TOOL_MAP.get(id))
+    .filter((tool): tool is EditorToolMeta => Boolean(tool));
+}
+
+const STYLE_TOOLS = tools_by_ids(STYLE_TOOL_IDS);
+const HISTORY_TOOLS = tools_by_ids(HISTORY_TOOL_IDS);
+const FORMAT_TOOLS = tools_by_ids(FORMAT_TOOL_IDS);
+const BLOCK_TOOLS = tools_by_ids(BLOCK_TOOL_IDS);
+const MORE_TOOLS = tools_by_ids(MORE_TOOL_IDS);
 
 // 富文本编辑器（TipTap / ProseMirror JSON）
 export default function RichTextEditor({ initial_content, on_change }: RichTextEditorProps) {
@@ -128,6 +150,11 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
   const [encrypting, set_encrypting] = useState(false);
   // 工具栏折叠状态（持久化到本地存储）
   const [toolbar_collapsed, set_toolbar_collapsed] = useState(load_toolbar_collapsed);
+  // 语雀式工具栏下拉菜单与容器引用
+  const [style_menu_open, set_style_menu_open] = useState(false);
+  const [more_menu_open, set_more_menu_open] = useState(false);
+  const style_menu_ref = useRef<HTMLDivElement | null>(null);
+  const more_menu_ref = useRef<HTMLDivElement | null>(null);
   // 屏幕可展示的正文行数上限（设置页可调）
   const [visible_lines, set_visible_lines] = useState(load_editor_visible_lines);
   // 自动滚屏触发行（输入法活跃且光标后为空白时，到达该行向下滚动一行）
@@ -207,8 +234,35 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
     };
   }, []);
 
+  // 点击工具栏下拉外部或按 Esc 时关闭菜单
+  useEffect(() => {
+    if (!style_menu_open && !more_menu_open)
+      return;
+    function handle_mousedown(event: MouseEvent) {
+      const target = event.target as Node | null;
+      if (target && (style_menu_ref.current?.contains(target) || more_menu_ref.current?.contains(target)))
+        return;
+      set_style_menu_open(false);
+      set_more_menu_open(false);
+    }
+    function handle_keydown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        set_style_menu_open(false);
+        set_more_menu_open(false);
+      }
+    }
+    document.addEventListener("mousedown", handle_mousedown);
+    document.addEventListener("keydown", handle_keydown);
+    return () => {
+      document.removeEventListener("mousedown", handle_mousedown);
+      document.removeEventListener("keydown", handle_keydown);
+    };
+  }, [style_menu_open, more_menu_open]);
+
   // 切换工具栏折叠状态并持久化偏好
   function toggle_toolbar() {
+    set_style_menu_open(false);
+    set_more_menu_open(false);
     set_toolbar_collapsed((previous) => {
       const next = !previous;
       try {
@@ -706,6 +760,18 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
     return key_action_ref.current(tool_id);
   }
 
+  // 工具是否处于导入中状态
+  function tool_busy(tool_id: string): boolean {
+    return (
+      (tool_id === "insertGallery" && inserting_gallery) ||
+      (tool_id === "insertAttachment" && attaching)
+    );
+  }
+
+  // 当前段落样式（用于正文样式下拉展示）
+  const active_style_id = STYLE_TOOL_IDS.find((id) => is_tool_active(id)) ?? "paragraph";
+  const active_style_tool = EDITOR_TOOL_MAP.get(active_style_id);
+
   return (
     <div
       className="rich-editor"
@@ -730,26 +796,142 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
           </button>
         </div>
       ) : (
-      <div className="editor-toolbar" role="toolbar" aria-label="编辑工具栏">
-        {TOOLBAR_GROUPS.map((group) => (
-          <div className="toolbar-group" key={group.name} role="group" aria-label={group.name}>
-            {group.items.map((tool) => (
-              <ToolbarToolButton
-                key={tool.id}
-                tool={tool}
-                title={tool_title(tool)}
-                active={is_tool_active(tool.id)}
-                busy={
-                  (tool.id === "insertGallery" && inserting_gallery) ||
-                  (tool.id === "insertAttachment" && attaching)
-                }
-                on_click={() => {
-                  run_tool(tool.id);
-                }}
-              />
-            ))}
-          </div>
-        ))}
+      <div className="editor-toolbar editor-toolbar-yuque" role="toolbar" aria-label="编辑工具栏">
+        <div className="toolbar-group" role="group" aria-label="历史">
+          {HISTORY_TOOLS.map((tool) => (
+            <ToolbarToolButton
+              key={tool.id}
+              tool={tool}
+              title={tool_title(tool)}
+              active={is_tool_active(tool.id)}
+              busy={tool_busy(tool.id)}
+              on_click={() => run_tool(tool.id)}
+            />
+          ))}
+        </div>
+        <div className="toolbar-divider" aria-hidden="true" />
+        <div className="toolbar-dropdown" ref={style_menu_ref}>
+          <button
+            type="button"
+            className={`toolbar-dropdown-trigger${style_menu_open ? " toolbar-dropdown-trigger-open" : ""}`}
+            title="段落样式（正文 / 标题）"
+            aria-haspopup="menu"
+            aria-expanded={style_menu_open}
+            data-toolbar-style-trigger="true"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              set_style_menu_open((previous) => !previous);
+              set_more_menu_open(false);
+            }}
+          >
+            <span className="toolbar-dropdown-current">
+              {active_style_tool?.icon}
+              <span>{active_style_tool?.label || "正文"}</span>
+            </span>
+            <span className="toolbar-dropdown-arrow">▾</span>
+          </button>
+          {style_menu_open && (
+            <div className="toolbar-dropdown-menu" role="menu" aria-label="段落样式">
+              {STYLE_TOOLS.map((tool) => {
+                const active = active_style_id === tool.id;
+                return (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={active}
+                    className={`toolbar-dropdown-item${active ? " toolbar-dropdown-item-active" : ""}`}
+                    title={tool_title(tool)}
+                    data-tool-id={tool.id}
+                    data-tool-label={tool.label}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      run_tool(tool.id);
+                      set_style_menu_open(false);
+                    }}
+                  >
+                    <span className="toolbar-dropdown-item-icon">{tool.icon}</span>
+                    <span className="toolbar-dropdown-item-label">{tool.label}</span>
+                    {active && <span className="toolbar-dropdown-check">✓</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+        <div className="toolbar-divider" aria-hidden="true" />
+        <div className="toolbar-group" role="group" aria-label="文本格式">
+          {FORMAT_TOOLS.map((tool) => (
+            <ToolbarToolButton
+              key={tool.id}
+              tool={tool}
+              title={tool_title(tool)}
+              active={is_tool_active(tool.id)}
+              busy={tool_busy(tool.id)}
+              on_click={() => run_tool(tool.id)}
+            />
+          ))}
+        </div>
+        <div className="toolbar-divider" aria-hidden="true" />
+        <div className="toolbar-group" role="group" aria-label="列表与块">
+          {BLOCK_TOOLS.map((tool) => (
+            <ToolbarToolButton
+              key={tool.id}
+              tool={tool}
+              title={tool_title(tool)}
+              active={is_tool_active(tool.id)}
+              busy={tool_busy(tool.id)}
+              on_click={() => run_tool(tool.id)}
+            />
+          ))}
+        </div>
+        <div className="toolbar-divider" aria-hidden="true" />
+        <div className="toolbar-dropdown" ref={more_menu_ref}>
+          <button
+            type="button"
+            className={`toolbar-button toolbar-dropdown-more${more_menu_open ? " toolbar-button-active" : ""}`}
+            title="更多工具（清除格式 / 分隔线 / 快捷词 / 图集 / 插入附件 / 加密文本）"
+            aria-haspopup="menu"
+            aria-expanded={more_menu_open}
+            data-toolbar-more-trigger="true"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              set_more_menu_open((previous) => !previous);
+              set_style_menu_open(false);
+            }}
+          >
+            <span>⋯ 更多</span>
+            <span className="toolbar-dropdown-arrow">▾</span>
+          </button>
+          {more_menu_open && (
+            <div className="toolbar-dropdown-menu toolbar-dropdown-menu-right" role="menu" aria-label="更多工具">
+              {MORE_TOOLS.map((tool) => {
+                const active = is_tool_active(tool.id);
+                const busy = tool_busy(tool.id);
+                return (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    role="menuitem"
+                    className={`toolbar-dropdown-item${active ? " toolbar-dropdown-item-active" : ""}${busy ? " toolbar-dropdown-item-busy" : ""}`}
+                    title={tool_title(tool)}
+                    data-tool-id={tool.id}
+                    data-tool-label={tool.label}
+                    disabled={busy}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      set_more_menu_open(false);
+                      run_tool(tool.id);
+                    }}
+                  >
+                    <span className="toolbar-dropdown-item-icon">{tool.icon}</span>
+                    <span className="toolbar-dropdown-item-label">{tool.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
         <button
           type="button"
           className="toolbar-collapse-button"
