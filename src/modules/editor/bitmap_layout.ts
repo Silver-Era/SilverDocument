@@ -848,6 +848,132 @@ export function row_free_segments(occupied: Set<number>, columns: number): { sta
   return segments;
 }
 
+// 方向键移动空起点文字块的方向
+export type BitmapCursorDirection = "left" | "right" | "up" | "down";
+
+// 读取某行某列所在空闲分段（不包含附件占用列）
+export function row_free_segment_at(
+  occupied: Set<number>,
+  col: number,
+  columns: number,
+): { start: number; end: number } | null {
+  return row_free_segments(occupied, columns).find(
+    (segment) => col >= segment.start && col < segment.end,
+  ) ?? null;
+}
+
+// 读取布局中某特殊行某列所在空闲分段
+export function bitmap_row_free_segment(
+  layout: BitmapDocumentLayout,
+  block_id: string,
+  row: number,
+  col: number,
+  columns = layout.columns,
+): { start: number; end: number } | null {
+  const occupancy = build_block_occupancy_rows(layout, block_id, columns);
+  return row_free_segment_at(occupancy.get(row) ?? new Set<number>(), col, columns);
+}
+
+// 查找同一特殊行同一空闲分段内的已有文字块（默认只匹配非空文字块）
+export function find_row_space_text_block(
+  layout: BitmapDocumentLayout,
+  block_id: string,
+  text_blocks: BitmapTextBlock[],
+  row: number,
+  col: number,
+  columns = layout.columns,
+  options: { exclude_id?: string; include_empty?: boolean } = {},
+): { block: BitmapTextBlock; segment: { start: number; end: number } } | null {
+  const occupancy = build_block_occupancy_rows(layout, block_id, columns);
+  const segment = row_free_segment_at(occupancy.get(row) ?? new Set<number>(), col, columns);
+  if (!segment)
+    return null;
+  const candidates = text_blocks.filter(
+    (block) =>
+      block.id !== options.exclude_id &&
+      block.start_row === row &&
+      block.start_col >= segment.start &&
+      block.start_col < segment.end &&
+      (options.include_empty === true || block.text.trim() !== ""),
+  );
+  if (candidates.length === 0)
+    return null;
+  // 同分段存在多个历史文字块时优先返回非空块
+  const preferred = candidates.find((block) => block.text.trim() !== "") ?? candidates[0];
+  return { block: preferred, segment };
+}
+
+// 计算空起点文字块按方向键移动后的目标位置；无合法目标返回 null
+export function move_bitmap_empty_cursor(
+  layout: BitmapDocumentLayout,
+  block_id: string,
+  text_blocks: BitmapTextBlock[],
+  moving_id: string,
+  direction: BitmapCursorDirection,
+  columns = layout.columns,
+): { row: number; col: number } | null {
+  const moving = text_blocks.find((block) => block.id === moving_id);
+  if (!moving || moving.text.trim() !== "")
+    return null;
+  const occupancy = build_block_occupancy_rows(layout, block_id, columns);
+  const current_segment = row_free_segment_at(
+    occupancy.get(moving.start_row) ?? new Set<number>(),
+    moving.start_col,
+    columns,
+  );
+  if (!current_segment)
+    return null;
+  if (direction === "left" || direction === "right") {
+    // 左右按 1 位图列移动，限定在当前空闲分段内
+    const next_col = moving.start_col + (direction === "left" ? -1 : 1);
+    if (next_col < current_segment.start || next_col >= current_segment.end)
+      return null;
+    const occupied = find_row_space_text_block(
+      layout,
+      block_id,
+      text_blocks,
+      moving.start_row,
+      next_col,
+      columns,
+      { exclude_id: moving_id },
+    );
+    if (occupied)
+      return null;
+    return { row: moving.start_row, col: next_col };
+  }
+  // 上下跳到相邻特殊行同列，跳过普通行与同列不可落位（占用/已有非空文字）的特殊行
+  const special_rows = [...bitmap_block_special_rows(layout, block_id, columns)].sort(
+    (left, right) => left - right,
+  );
+  const current_index = special_rows.indexOf(moving.start_row);
+  if (current_index < 0)
+    return null;
+  const step = direction === "up" ? -1 : 1;
+  for (let index = current_index + step; index >= 0 && index < special_rows.length; index += step) {
+    const target_row = special_rows[index];
+    const target_segment = row_free_segment_at(
+      occupancy.get(target_row) ?? new Set<number>(),
+      moving.start_col,
+      columns,
+    );
+    if (!target_segment)
+      continue;
+    const occupied = find_row_space_text_block(
+      layout,
+      block_id,
+      text_blocks,
+      target_row,
+      moving.start_col,
+      columns,
+      { exclude_id: moving_id },
+    );
+    if (occupied)
+      continue;
+    return { row: target_row, col: moving.start_col };
+  }
+  return null;
+}
+
 // 在空闲分段中选择文字续行所在分段：优先包含 lane_col 的分段，否则其右侧最近分段，再否则最左分段
 function pick_segment_for_lane(
   segments: { start: number; end: number }[],

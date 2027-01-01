@@ -14,11 +14,13 @@ import {
   BITMAP_ROW_HEIGHT,
   bitmap_block_row_count,
   bitmap_block_special_rows,
+  bitmap_row_free_segment,
   clamp_placement_move_to_limit,
   clamp_placement_resize_to_limit,
   clamp_text_block_position,
   create_bitmap_id,
   get_bitmap_drag_limit,
+  move_bitmap_empty_cursor,
   normalize_bitmap_text_blocks,
   remove_special_attachment,
   row_free_segments,
@@ -26,6 +28,7 @@ import {
   set_bitmap_drag_limit,
   update_special_attachment,
   type BitmapAttachmentPlacement,
+  type BitmapCursorDirection,
   type BitmapDocumentLayout,
   type BitmapDragLimit,
   type BitmapTextBlock,
@@ -83,9 +86,10 @@ function BitmapEditableTextBlock({
   width_px,
   max_height_px,
   row_height,
-  auto_focus,
+  focus_token,
   on_change,
   on_blur,
+  on_move_cursor,
 }: {
   block: BitmapTextBlock;
   left_px: number;
@@ -93,14 +97,16 @@ function BitmapEditableTextBlock({
   width_px: number;
   max_height_px: number;
   row_height: number;
-  auto_focus: boolean;
+  focus_token: number | null;
   on_change: (block_id: string, text: string) => void;
   on_blur: (block_id: string, text: string) => void;
+  on_move_cursor: (block_id: string, direction: BitmapCursorDirection) => void;
 }) {
   const element_ref = useRef<HTMLTextAreaElement | null>(null);
   const focused_ref = useRef(false);
   const composing_ref = useRef(false);
   const timer_ref = useRef<number | null>(null);
+  const handled_focus_token_ref = useRef<number | null>(null);
 
   // 根据内容自动调整高度（无滚动条、无边框，视觉与正文一致）
   const adjust_height = useCallback(() => {
@@ -125,10 +131,11 @@ function BitmapEditableTextBlock({
     }
   }, [block.text, adjust_height]);
 
-  // 新建文字块后自动聚焦并把光标放到末尾（多次重试避免被编辑器焦点抢占）
+  // 收到聚焦请求后自动聚焦并把光标放到末尾（多次重试避免被编辑器焦点抢占）
   useEffect(() => {
-    if (!auto_focus)
+    if (focus_token === null || handled_focus_token_ref.current === focus_token)
       return;
+    handled_focus_token_ref.current = focus_token;
     let cancelled = false;
     let attempts = 0;
     const try_focus = () => {
@@ -156,7 +163,7 @@ function BitmapEditableTextBlock({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [auto_focus, adjust_height]);
+  }, [focus_token, adjust_height]);
 
   useEffect(() => {
     adjust_height();
@@ -180,10 +187,15 @@ function BitmapEditableTextBlock({
     };
   }, [adjust_height]);
 
-  // 暂存并延迟提交内容，避免输入法组合期间触发重新渲染
+  // 暂存并延迟提交内容；空文本立即提交以便及时释放特殊行起点占用
   function schedule_commit(value: string) {
     if (timer_ref.current !== null)
       window.clearTimeout(timer_ref.current);
+    if (value.trim() === "") {
+      timer_ref.current = null;
+      on_change(block.id, value);
+      return;
+    }
     timer_ref.current = window.setTimeout(() => {
       timer_ref.current = null;
       on_change(block.id, value);
@@ -208,8 +220,32 @@ function BitmapEditableTextBlock({
         lineHeight: `${row_height}px`,
         fontSize: "15px",
       }}
-      onPointerDown={(event) => event.stopPropagation()}
+      onPointerDown={(event) => {
+        // 空文本块允许冒泡到舞台以重置起点位置；有文本时阻止冒泡保持原生光标与选区
+        if (event.currentTarget.value.trim() !== "")
+          event.stopPropagation();
+      }}
       onMouseDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (composing_ref.current || event.nativeEvent.isComposing)
+          return;
+        if (event.ctrlKey || event.altKey || event.metaKey)
+          return;
+        const direction: BitmapCursorDirection | null =
+          event.key === "ArrowLeft" ? "left"
+            : event.key === "ArrowRight" ? "right"
+              : event.key === "ArrowUp" ? "up"
+                : event.key === "ArrowDown" ? "down"
+                  : null;
+        if (!direction)
+          return;
+        event.stopPropagation();
+        // 有文本时方向键交给原生 textarea 移动文本光标
+        if (event.currentTarget.value.trim() !== "")
+          return;
+        event.preventDefault();
+        on_move_cursor(block.id, direction);
+      }}
       onFocus={() => {
         focused_ref.current = true;
       }}
@@ -263,7 +299,10 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getP
   // 外层宽度测量与响应式缩放
   const wrapper_ref = useRef<HTMLDivElement | null>(null);
   const [stage_width, set_stage_width] = useState(expected_width);
-  const [auto_focus_block_id, set_auto_focus_block_id] = useState<string | null>(null);
+  // 聚焦请求：每次点击通过递增 token 触发对应文字块重新聚焦
+  const [focus_request, set_focus_request] = useState<{ block_id: string; token: number } | null>(null);
+  const focus_token_ref = useRef(0);
+  const did_cleanup_empty_ref = useRef(false);
   // 拖拽预览与错误提示
   const [preview_placement, set_preview_placement] = useState<BitmapAttachmentPlacement | null>(null);
   const [error_text, set_error_text] = useState<string | null>(null);
@@ -330,6 +369,23 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getP
     },
     [updateAttributes],
   );
+
+  // 请求将焦点移动到指定文字块
+  const request_text_block_focus = useCallback((target_block_id: string) => {
+    focus_token_ref.current += 1;
+    set_focus_request({ block_id: target_block_id, token: focus_token_ref.current });
+  }, []);
+
+  // 初次挂载回收历史遗留的空文字块（空文本不占用起点）
+  useEffect(() => {
+    if (did_cleanup_empty_ref.current)
+      return;
+    did_cleanup_empty_ref.current = true;
+    const cleaned = text_blocks_ref.current.filter((block) => block.text.trim() !== "");
+    if (cleaned.length === text_blocks_ref.current.length)
+      return;
+    commit_text_blocks(cleaned);
+  }, [commit_text_blocks]);
 
   // 更新位图布局并触发保存
   const commit_layout = useCallback(
@@ -407,27 +463,90 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getP
     };
   }
 
-  // 点击空白区域：仅在特殊附件占用的特殊行内创建文字块（禁止光标拓宽特殊行）
+  // 读取舞台内文字块 DOM 最新文本并同步到引用（防止防抖未提交期间误判起点占用）
+  function read_latest_text_blocks(): { blocks: BitmapTextBlock[]; changed: boolean } {
+    const dom_values = new Map<string, string>();
+    const wrapper = wrapper_ref.current;
+    if (wrapper) {
+      wrapper
+        .querySelectorAll<HTMLTextAreaElement>("textarea.bitmap-text-block[data-bitmap-text-block]")
+        .forEach((element) => {
+          const id = element.getAttribute("data-bitmap-text-block");
+          if (id)
+            dom_values.set(id, element.value);
+        });
+    }
+    let changed = false;
+    const blocks = text_blocks_ref.current.map((block) => {
+      const value = dom_values.get(block.id);
+      if (value !== undefined && value !== block.text) {
+        changed = true;
+        return { ...block, text: value };
+      }
+      return block;
+    });
+    if (changed)
+      text_blocks_ref.current = blocks;
+    return { blocks, changed };
+  }
+
+  // 点击特殊行：有非空文字起点则聚焦已有块；有空起点则重置位置；否则创建新起点
   function handle_stage_pointer_down(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0)
       return;
     const target = event.target as HTMLElement;
-    if (target.closest("button, input, textarea, select, a, video, [data-bitmap-attachment], [data-bitmap-drag-handle], [data-bitmap-limit-panel]"))
+    // 非空文字块会自行阻止冒泡；空文字块允许冒泡到这里以重置起点
+    if (target.closest("button, input, select, a, video, [data-bitmap-attachment], [data-bitmap-drag-handle], [data-bitmap-limit-panel]"))
       return;
     const point = logical_pointer(event);
     const row = Math.max(0, Math.floor(point.y / row_height));
     // 非特殊行不创建文字块，也不扩展位图块高度/特殊行范围
     if (!special_rows.has(row))
       return;
-    // 阻止默认鼠标按下行为抢走即将创建的文字块焦点
-    event.preventDefault();
     const col = Math.max(0, Math.min(columns - 1, Math.floor(point.x / cell_width)));
+    // 点击必须落在该特殊行的空闲分段内（不落入附件占用列）
+    const segment = bitmap_row_free_segment(layout, block_id, row, col, columns);
+    if (!segment)
+      return;
+    // 阻止默认鼠标按下行为抢走即将聚焦的文字块焦点
+    event.preventDefault();
+    const { blocks: current_blocks, changed: dom_changed } = read_latest_text_blocks();
+    const space_blocks = current_blocks.filter(
+      (block) =>
+        block.start_row === row &&
+        block.start_col >= segment.start &&
+        block.start_col < segment.end,
+    );
+    // 同一行同一空闲分段已有非空文字起点：不再允许重置，只聚焦已有文字块
+    const occupied_block = space_blocks.find((block) => block.text.trim() !== "");
+    if (occupied_block) {
+      // 聚焦已有非空起点时同步未提交文本并回收残留空文字块
+      const cleaned_blocks = current_blocks.filter((block) => block.text.trim() !== "");
+      if (dom_changed || cleaned_blocks.length !== current_blocks.length)
+        commit_text_blocks(cleaned_blocks);
+      request_text_block_focus(occupied_block.id);
+      return;
+    }
+    const empty_blocks = space_blocks.filter((block) => block.text.trim() === "");
+    // 空文本不占用起点：复用并重置已有空起点，同时回收其他空文字块
+    if (empty_blocks.length > 0) {
+      const target_block = empty_blocks[0];
+      const next_blocks = current_blocks
+        .filter((block) => block.text.trim() !== "" || block.id === target_block.id)
+        .map((block) =>
+          block.id === target_block.id ? { ...block, start_row: row, start_col: col } : block,
+        );
+      commit_text_blocks(next_blocks);
+      request_text_block_focus(target_block.id);
+      return;
+    }
     const block: BitmapTextBlock = clamp_text_block_position(
       { id: create_bitmap_id("text"), start_row: row, start_col: col, text: "" },
       columns,
     );
-    commit_text_blocks([...text_blocks_ref.current, block]);
-    set_auto_focus_block_id(block.id);
+    // 新建起点时同步回收其他空文字块
+    commit_text_blocks([...current_blocks.filter((item) => item.text.trim() !== ""), block]);
+    request_text_block_focus(block.id);
   }
 
   // 文字变化即时写入节点属性（用于自动保存）
@@ -441,13 +560,40 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getP
 
   // 文字块失焦：空块自动移除，非空块提交最终内容
   function handle_text_blur(block_id_target: string, value: string) {
-    if (block_id_target === auto_focus_block_id)
-      set_auto_focus_block_id(null);
     if (value.trim() === "") {
       commit_text_blocks(text_blocks_ref.current.filter((block) => block.id !== block_id_target));
       return;
     }
     handle_text_change(block_id_target, value);
+  }
+
+  // 空起点文字块方向键移动特殊行光标（左右 1 列，上下相邻特殊行）
+  function handle_move_cursor(block_id_target: string, direction: BitmapCursorDirection) {
+    const { blocks: current_blocks } = read_latest_text_blocks();
+    const moving = current_blocks.find((block) => block.id === block_id_target);
+    if (!moving || moving.text.trim() !== "")
+      return;
+    const target = move_bitmap_empty_cursor(
+      layout,
+      block_id,
+      current_blocks,
+      block_id_target,
+      direction,
+      columns,
+    );
+    if (!target)
+      return;
+    if (target.row === moving.start_row && target.col === moving.start_col)
+      return;
+    // 移动空起点时回收其他空文字块，保证每个空闲分段最多一个活跃起点
+    const next_blocks = current_blocks
+      .filter((block) => block.id === block_id_target || block.text.trim() !== "")
+      .map((block) =>
+        block.id === block_id_target
+          ? { ...block, start_row: target.row, start_col: target.col }
+          : block,
+      );
+    commit_text_blocks(next_blocks);
   }
 
   // 从起始行起连续特殊行能容纳的最大文字高度（文字不得扩展特殊行范围）
@@ -730,9 +876,12 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getP
                   width_px={width_px}
                   max_height_px={max_text_height_from(block.start_row)}
                   row_height={row_height}
-                  auto_focus={auto_focus_block_id === block.id}
+                  focus_token={
+                    focus_request?.block_id === block.id ? focus_request.token : null
+                  }
                   on_change={handle_text_change}
                   on_blur={handle_text_blur}
+                  on_move_cursor={handle_move_cursor}
                 />
               );
             })}

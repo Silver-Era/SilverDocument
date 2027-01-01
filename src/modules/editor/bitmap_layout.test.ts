@@ -4,16 +4,19 @@ import {
   BITMAP_ROW_HEIGHT,
   bitmap_block_special_rows,
   bitmap_get_bit,
+  bitmap_row_free_segment,
   build_block_occupancy_rows,
   clamp_placement_move_to_limit,
   clamp_placement_resize_to_limit,
   create_empty_bitmap_layout,
   create_special_placement,
   find_free_bitmap_placement,
+  find_row_space_text_block,
   get_bitmap_drag_limit,
   insert_special_attachment,
   layout_bitmap_text_blocks,
   list_special_placements,
+  move_bitmap_empty_cursor,
   normalize_bitmap_layout,
   normalize_bitmap_text_blocks,
   remove_special_attachment,
@@ -400,5 +403,136 @@ describe("bitmap_layout", () => {
     // 第 0 行可用列 0..19 共 20 列（每字符 2 列，最多 10 字）
     expect(block.lines[0].text.length).toBe(10);
     expect(result.used_rows).toBe(1);
+  });
+
+  it("同一特殊行空闲分段内的非空文字起点占位且左右分段互不干扰", () => {
+    let layout = create_empty_bitmap_layout();
+    // 附件占行 0-1、列 10-19，40 列范围内行 0 空闲分段为 [0,10) 与 [20,40)
+    layout = insert_special_attachment(layout, "block_1", make_placement("center", 0, 10, 2, 10)).layout;
+    expect(bitmap_row_free_segment(layout, "block_1", 0, 5, 40)).toEqual({ start: 0, end: 10 });
+    expect(bitmap_row_free_segment(layout, "block_1", 0, 22, 40)).toEqual({ start: 20, end: 40 });
+    expect(bitmap_row_free_segment(layout, "block_1", 0, 12, 40)).toBeNull();
+    const blocks = [
+      { id: "left", start_row: 0, start_col: 2, text: "左侧" },
+      { id: "empty", start_row: 0, start_col: 3, text: "  " },
+    ];
+    // 左侧分段可找到左侧非空起点
+    const left_found = find_row_space_text_block(layout, "block_1", blocks, 0, 5, 40);
+    expect(left_found?.block.id).toBe("left");
+    expect(left_found?.segment).toEqual({ start: 0, end: 10 });
+    // 右侧分段不受左侧起点影响
+    expect(find_row_space_text_block(layout, "block_1", blocks, 0, 22, 40)).toBeNull();
+    // 空文本默认不占用起点，开启 include_empty 后可找到
+    const empty_only = [{ id: "empty", start_row: 0, start_col: 3, text: "  " }];
+    expect(find_row_space_text_block(layout, "block_1", empty_only, 0, 5, 40)).toBeNull();
+    expect(
+      find_row_space_text_block(layout, "block_1", empty_only, 0, 5, 40, { include_empty: true })?.block.id,
+    ).toBe("empty");
+    // 同分段同时存在空块与非空块时优先匹配非空块
+    const mixed = [
+      { id: "empty", start_row: 0, start_col: 3, text: "" },
+      { id: "text", start_row: 0, start_col: 4, text: "内容" },
+    ];
+    expect(
+      find_row_space_text_block(layout, "block_1", mixed, 0, 5, 40, { include_empty: true })?.block.id,
+    ).toBe("text");
+  });
+
+  it("空起点方向键移动限制在空闲分段并跳过普通行与不可落位行", () => {
+    let layout = create_empty_bitmap_layout();
+    // 附件 A 占行 0-1 列 20-29（行内空闲分段 [0,20) 与 [30,160)）
+    layout = insert_special_attachment(layout, "block_1", make_placement("a", 0, 20, 2, 10)).layout;
+    // 附件 B 占行 4-5 列 20-29，行 2-3 为夹心普通行
+    layout = insert_special_attachment(layout, "block_1", make_placement("b", 4, 20, 2, 10)).layout;
+    const cursor = [{ id: "cursor", start_row: 0, start_col: 5, text: "" }];
+    // 左右每次移动 1 位图列
+    expect(move_bitmap_empty_cursor(layout, "block_1", cursor, "cursor", "left", 160)).toEqual({ row: 0, col: 4 });
+    expect(move_bitmap_empty_cursor(layout, "block_1", cursor, "cursor", "right", 160)).toEqual({ row: 0, col: 6 });
+    // 到达空闲分段边界停止，不进入附件占用列或跨分段
+    expect(
+      move_bitmap_empty_cursor(
+        layout,
+        "block_1",
+        [{ id: "cursor", start_row: 0, start_col: 0, text: "" }],
+        "cursor",
+        "left",
+        160,
+      ),
+    ).toBeNull();
+    expect(
+      move_bitmap_empty_cursor(
+        layout,
+        "block_1",
+        [{ id: "cursor", start_row: 0, start_col: 19, text: "" }],
+        "cursor",
+        "right",
+        160,
+      ),
+    ).toBeNull();
+    // 向下先落入相邻特殊行 1，再向下跳过普通行 2、3 落入行 4 同列
+    expect(move_bitmap_empty_cursor(layout, "block_1", cursor, "cursor", "down", 160)).toEqual({ row: 1, col: 5 });
+    expect(
+      move_bitmap_empty_cursor(
+        layout,
+        "block_1",
+        [{ id: "cursor", start_row: 1, start_col: 5, text: "" }],
+        "cursor",
+        "down",
+        160,
+      ),
+    ).toEqual({ row: 4, col: 5 });
+    // 从行 4 向上跳回行 1
+    expect(
+      move_bitmap_empty_cursor(
+        layout,
+        "block_1",
+        [{ id: "cursor", start_row: 4, start_col: 5, text: "" }],
+        "cursor",
+        "up",
+        160,
+      ),
+    ).toEqual({ row: 1, col: 5 });
+    // 目标分段已有非空文字块时跳过该行
+    const down_with_text = [
+      { id: "cursor", start_row: 0, start_col: 5, text: "" },
+      { id: "existing", start_row: 1, start_col: 8, text: "已占用" },
+    ];
+    expect(move_bitmap_empty_cursor(layout, "block_1", down_with_text, "cursor", "down", 160)).toEqual({ row: 4, col: 5 });
+    const up_with_text = [
+      { id: "cursor", start_row: 4, start_col: 5, text: "" },
+      { id: "existing", start_row: 1, start_col: 8, text: "已占用" },
+    ];
+    expect(move_bitmap_empty_cursor(layout, "block_1", up_with_text, "cursor", "up", 160)).toEqual({ row: 0, col: 5 });
+    // 目标列被附件占用时跳过不可落位特殊行
+    let blocked_layout = create_empty_bitmap_layout();
+    blocked_layout = insert_special_attachment(blocked_layout, "block_1", make_placement("a", 0, 20, 2, 10)).layout;
+    blocked_layout = insert_special_attachment(blocked_layout, "block_1", make_placement("c", 4, 0, 2, 20)).layout;
+    expect(
+      move_bitmap_empty_cursor(
+        blocked_layout,
+        "block_1",
+        [{ id: "cursor", start_row: 1, start_col: 5, text: "" }],
+        "cursor",
+        "down",
+        160,
+      ),
+    ).toBeNull();
+    // 左右移动目标列存在非空文字块时停止
+    const right_occupied = [
+      { id: "cursor", start_row: 0, start_col: 5, text: "" },
+      { id: "existing", start_row: 0, start_col: 6, text: "占用" },
+    ];
+    expect(move_bitmap_empty_cursor(layout, "block_1", right_occupied, "cursor", "right", 160)).toBeNull();
+    // 非空文字块不响应方向键起点移动
+    expect(
+      move_bitmap_empty_cursor(
+        layout,
+        "block_1",
+        [{ id: "cursor", start_row: 0, start_col: 5, text: "文本" }],
+        "cursor",
+        "down",
+        160,
+      ),
+    ).toBeNull();
   });
 });
