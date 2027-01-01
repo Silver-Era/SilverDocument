@@ -2,6 +2,7 @@ import StarterKit from "@tiptap/starter-kit";
 import Highlight from "@tiptap/extension-highlight";
 import Placeholder from "@tiptap/extension-placeholder";
 import { Attachment } from "./attachment_node";
+import { BitmapMixedBlock } from "./bitmap_node";
 import { CollapsibleCodeBlock } from "./code_block_node";
 import { EncryptedText } from "./encrypted_node";
 import { Gallery } from "./gallery_node";
@@ -24,6 +25,7 @@ export const EDITOR_EXTENSIONS = [
   }),
   CollapsibleCodeBlock,
   Attachment,
+  BitmapMixedBlock,
   EncryptedText,
   Gallery,
 ];

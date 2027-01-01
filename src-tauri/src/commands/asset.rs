@@ -1,6 +1,6 @@
 use crate::domain::model::AssetMeta;
 use crate::infra::error::AppError;
-use crate::services::asset_service;
+use crate::services::asset_service::{self, GcReport, TrashAssetEntry};
 use crate::services::library_service::AppState;
 use tauri::State;
 
@@ -51,4 +51,44 @@ pub fn asset_import_data(
 #[tauri::command(rename_all = "snake_case")]
 pub fn asset_local_data_url(path: String) -> Result<String, AppError> {
     asset_service::local_image_data_url(&path)
+}
+
+// 全局重命名附件（同步更新全部文档、位图布局、小记与文件链引用）
+#[tauri::command(rename_all = "snake_case")]
+pub fn asset_rename(
+    state: State<'_, AppState>,
+    hash: String,
+    new_name: String,
+) -> Result<AssetMeta, AppError> {
+    state.with_session(|session| asset_service::rename_asset(session, &hash, &new_name))
+}
+
+// 手动执行附件垃圾回收（未引用附件移入隔离区）
+#[tauri::command(rename_all = "snake_case")]
+pub fn asset_gc_run(state: State<'_, AppState>) -> Result<GcReport, AppError> {
+    state.with_session(asset_service::gc_collect_unreferenced_assets)
+}
+
+// 列出隔离区中的附件
+#[tauri::command(rename_all = "snake_case")]
+pub fn asset_trash_list(state: State<'_, AppState>) -> Result<Vec<TrashAssetEntry>, AppError> {
+    state.with_session(|session| asset_service::list_trashed_assets(session))
+}
+
+// 从隔离区恢复指定附件
+#[tauri::command(rename_all = "snake_case")]
+pub fn asset_trash_restore(
+    state: State<'_, AppState>,
+    batch_id: String,
+    hash: String,
+) -> Result<AssetMeta, AppError> {
+    state.with_session(|session| {
+        asset_service::restore_trashed_asset(session, &batch_id, &hash)
+    })
+}
+
+// 清空隔离区
+#[tauri::command(rename_all = "snake_case")]
+pub fn asset_trash_clear(state: State<'_, AppState>) -> Result<usize, AppError> {
+    state.with_session(|session| asset_service::clear_trash(session))
 }

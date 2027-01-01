@@ -33,15 +33,18 @@ pub fn document_load(state: State<'_, AppState>, id: String) -> Result<Document,
     state.with_session(|session| document_service::load_document(session, &id))
 }
 
-// 保存文档标题与正文
+// 保存文档标题、正文与可选位图布局
 #[tauri::command(rename_all = "snake_case")]
 pub fn document_save(
     state: State<'_, AppState>,
     id: String,
     title: Option<String>,
     content: Value,
+    bitmap_layout: Option<Value>,
 ) -> Result<Document, AppError> {
-    state.with_session(|session| document_service::save_document(session, &id, title, content))
+    state.with_session(|session| {
+        document_service::save_document_with_layout(session, &id, title, content, bitmap_layout)
+    })
 }
 
 // 移动文档到指定书籍/目录并按索引位置排序

@@ -6,7 +6,7 @@ import {
   bookmark_update,
   type BookmarkUpdateInput,
 } from "../../shared/ipc/bookmark";
-import type { Bookmark, DocumentSummary } from "../../shared/ipc/types";
+import type { Bookmark, DirectoryRecord, DocumentSummary } from "../../shared/ipc/types";
 import { use_now } from "../../shared/hooks/use_now";
 import {
   compute_countdown,
@@ -15,14 +15,97 @@ import {
   from_datetime_local_value,
   to_datetime_local_value,
 } from "../../shared/utils/countdown";
+import { build_pruned_document_tree, type HierarchyNode } from "./hierarchy";
 import "./BookmarkPanel.css";
 
 // 书签可选颜色
 const BOOKMARK_COLORS = ["#4f6b86", "#2f7d5b", "#c45c5c", "#b7791f", "#7c5cbf", "#3a7ca5"];
 
+// 书签挂载文档目录树渲染属性
+interface BookmarkDocumentTreeProps {
+  bookmark_id: string;
+  nodes: HierarchyNode[];
+  depth: number;
+  collapsed_dirs: Set<string>;
+  on_toggle_directory: (bookmark_id: string, directory_id: string) => void;
+  on_open_document: (document_id: string) => void;
+}
+
+// 递归渲染仅含书签挂载文档的原始目录层级树
+function BookmarkDocumentTree({
+  bookmark_id,
+  nodes,
+  depth,
+  collapsed_dirs,
+  on_toggle_directory,
+  on_open_document,
+}: BookmarkDocumentTreeProps) {
+  return (
+    <>
+      {nodes.map((node) => {
+        if (node.kind === "directory") {
+          const collapsed = collapsed_dirs.has(`${bookmark_id}:${node.id}`);
+          return (
+            <div key={`directory-${node.id}`} className="bookmark-tree-node">
+              <div
+                className="bookmark-directory-row"
+                style={{ paddingLeft: 4 + depth * 14 }}
+              >
+                <button
+                  type="button"
+                  className="bookmark-dir-toggle"
+                  title={collapsed ? "展开目录" : "折叠目录"}
+                  aria-expanded={!collapsed}
+                  onClick={() => on_toggle_directory(bookmark_id, node.id)}
+                >
+                  {collapsed ? "▸" : "▾"}
+                </button>
+                <span className="bookmark-dir-badge">目</span>
+                <span className="bookmark-directory-name">
+                  {node.name || "未命名目录"}
+                </span>
+              </div>
+              {!collapsed && node.children.length > 0 && (
+                <div className="bookmark-tree-children">
+                  <BookmarkDocumentTree
+                    bookmark_id={bookmark_id}
+                    nodes={node.children}
+                    depth={depth + 1}
+                    collapsed_dirs={collapsed_dirs}
+                    on_toggle_directory={on_toggle_directory}
+                    on_open_document={on_open_document}
+                  />
+                </div>
+              )}
+            </div>
+          );
+        }
+        const title = node.document.title || "未命名文档";
+        return (
+          <button
+            key={`document-${node.id}`}
+            type="button"
+            role="listitem"
+            className="bookmark-document-link"
+            style={{ paddingLeft: 6 + depth * 14 }}
+            title={`打开文档《${title}》`}
+            onClick={() => on_open_document(node.id)}
+          >
+            <span className="bookmark-document-badge">文</span>
+            <span className="bookmark-document-title">{title}</span>
+            <span className="bookmark-document-go">打开 ›</span>
+          </button>
+        );
+      })}
+    </>
+  );
+}
+
 interface BookmarkPanelProps {
   book_id: string;
   bookmarks: Bookmark[];
+  // 当前书籍目录（用于按原始目录结构展示挂载文档）
+  directories: DirectoryRecord[];
   // 当前书籍文档摘要（用于解析书签挂载文档的直达标题）
   documents: DocumentSummary[];
   // 点击书签下拉文档直达链接时打开对应文档
@@ -35,6 +118,7 @@ interface BookmarkPanelProps {
 export default function BookmarkPanel({
   book_id,
   bookmarks,
+  directories,
   documents,
   on_open_document,
   on_refresh,
@@ -45,6 +129,8 @@ export default function BookmarkPanel({
   const [editing_id, set_editing_id] = useState<string | null>(null);
   // 当前展开文档下拉列表的书签 ID 集合
   const [expanded_ids, set_expanded_ids] = useState<Set<string>>(() => new Set());
+  // 文档目录树折叠状态（键为 书签ID:目录ID，仅记录被折叠的目录，默认全部展开）
+  const [collapsed_dirs, set_collapsed_dirs] = useState<Set<string>>(() => new Set());
   // 表单字段
   const [name, set_name] = useState("");
   const [tags_input, set_tags_input] = useState("");
@@ -62,7 +148,21 @@ export default function BookmarkPanel({
   useEffect(() => {
     reset_form();
     set_expanded_ids(new Set());
+    set_collapsed_dirs(new Set());
   }, [book_id]);
+
+  // 切换指定书签下目录的展开/折叠状态
+  function toggle_directory(bookmark_id: string, directory_id: string) {
+    const key = `${bookmark_id}:${directory_id}`;
+    set_collapsed_dirs((previous) => {
+      const next = new Set(previous);
+      if (next.has(key))
+        next.delete(key);
+      else
+        next.add(key);
+      return next;
+    });
+  }
 
   // 切换书签文档下拉列表展开状态
   function toggle_document_dropdown(bookmark_id: string) {
@@ -365,6 +465,10 @@ export default function BookmarkPanel({
             const kind_label =
               bookmark.kind === "countdown" ? "倒计时" : bookmark.kind === "countup" ? "正计时" : "标签";
             const dropdown_open = expanded_ids.has(bookmark.id);
+            // 仅在展开下拉列表时按原始目录结构裁剪挂载文档树
+            const document_tree = dropdown_open
+              ? build_pruned_document_tree(directories, documents, bookmark.document_ids)
+              : null;
             return (
               <div
                 key={bookmark.id}
@@ -440,30 +544,54 @@ export default function BookmarkPanel({
                     </button>
                   </span>
                 </div>
-                {dropdown_open && (
+                {dropdown_open && document_tree && (
                   <div className="bookmark-document-dropdown" role="list" aria-label={`${bookmark.name} 相关文档`}>
                     {bookmark.document_ids.length === 0 ? (
                       <p className="muted-text bookmark-document-empty">暂未挂载文档</p>
                     ) : (
-                      bookmark.document_ids.map((document_id) => (
-                        <button
-                          key={document_id}
-                          type="button"
-                          role="listitem"
-                          className="bookmark-document-link"
-                          title={`打开文档《${document_title(document_id)}》`}
-                          onClick={() => {
-                            on_open_document(document_id);
-                            toggle_document_dropdown(bookmark.id);
-                          }}
-                        >
-                          <span className="bookmark-document-badge">文</span>
-                          <span className="bookmark-document-title">
-                            {document_title(document_id)}
-                          </span>
-                          <span className="bookmark-document-go">打开 ›</span>
-                        </button>
-                      ))
+                      <>
+                        {document_tree.nodes.length > 0 && (
+                          <div className="bookmark-document-tree">
+                            <BookmarkDocumentTree
+                              bookmark_id={bookmark.id}
+                              nodes={document_tree.nodes}
+                              depth={0}
+                              collapsed_dirs={collapsed_dirs}
+                              on_toggle_directory={toggle_directory}
+                              on_open_document={(document_id) => {
+                                on_open_document(document_id);
+                                toggle_document_dropdown(bookmark.id);
+                              }}
+                            />
+                          </div>
+                        )}
+                        {document_tree.missing_document_ids.length > 0 && (
+                          <div className="bookmark-missing-group">
+                            <div className="bookmark-group-title">
+                              已失效文档（{document_tree.missing_document_ids.length}）
+                            </div>
+                            {document_tree.missing_document_ids.map((document_id) => (
+                              <button
+                                key={document_id}
+                                type="button"
+                                role="listitem"
+                                className="bookmark-document-link"
+                                title={`打开文档《${document_title(document_id)}》`}
+                                onClick={() => {
+                                  on_open_document(document_id);
+                                  toggle_document_dropdown(bookmark.id);
+                                }}
+                              >
+                                <span className="bookmark-document-badge">文</span>
+                                <span className="bookmark-document-title">
+                                  {document_title(document_id)}
+                                </span>
+                                <span className="bookmark-document-go">打开 ›</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 )}

@@ -12,7 +12,10 @@ interface DocumentEditorProps {
   initial_title: string;
   initial_content: ProseMirrorDoc;
   title_placeholder?: string;
-  on_persist: (title: string, content: ProseMirrorDoc) => Promise<void>;
+  // 位图混排布局（仅文档启用）
+  initial_bitmap_layout?: unknown;
+  bitmap_layout_enabled?: boolean;
+  on_persist: (title: string, content: ProseMirrorDoc, bitmap_layout?: unknown) => Promise<void>;
   // 编辑草稿变化回调（供外部在转入等操作前先落盘最新内容）
   on_draft_change?: (title: string, content: ProseMirrorDoc) => void;
 }
@@ -22,6 +25,8 @@ export default function DocumentEditor({
   initial_title,
   initial_content,
   title_placeholder = "未命名文档",
+  initial_bitmap_layout,
+  bitmap_layout_enabled = false,
   on_persist,
   on_draft_change,
 }: DocumentEditorProps) {
@@ -42,9 +47,10 @@ export default function DocumentEditor({
     count_content(initial_content),
   );
 
-  // 最新标题与正文引用，供保存逻辑读取
+  // 最新标题、正文与位图布局引用，供保存逻辑读取
   const title_ref = useRef(initial_title);
   const content_ref = useRef(initial_content);
+  const bitmap_layout_ref = useRef<unknown>(initial_bitmap_layout);
   const dirty_ref = useRef(false);
   const saving_ref = useRef(false);
   const on_persist_ref = useRef(on_persist);
@@ -73,6 +79,12 @@ export default function DocumentEditor({
     mark_dirty();
   }
 
+  // 编辑特殊附件位图布局（拖拽/缩放/合并/文字块）
+  function handle_bitmap_layout_change(layout: unknown) {
+    bitmap_layout_ref.current = layout;
+    mark_dirty();
+  }
+
   // 执行保存
   const perform_save = useCallback(async () => {
     // 已有保存进行中或无变更时跳过
@@ -83,10 +95,15 @@ export default function DocumentEditor({
     set_error(null);
     const pending_title = title_ref.current;
     const pending_content = content_ref.current;
+    const pending_layout = bitmap_layout_ref.current;
     try {
-      await on_persist_ref.current(pending_title, pending_content);
+      await on_persist_ref.current(pending_title, pending_content, pending_layout);
       // 保存期间若用户继续编辑则保留脏标记
-      if (title_ref.current === pending_title && content_ref.current === pending_content) {
+      if (
+        title_ref.current === pending_title &&
+        content_ref.current === pending_content &&
+        bitmap_layout_ref.current === pending_layout
+      ) {
         dirty_ref.current = false;
         set_dirty(false);
       }
@@ -113,7 +130,7 @@ export default function DocumentEditor({
   useEffect(() => {
     return () => {
       if (dirty_ref.current)
-        void on_persist_ref.current(title_ref.current, content_ref.current);
+        void on_persist_ref.current(title_ref.current, content_ref.current, bitmap_layout_ref.current);
     };
   }, []);
 
@@ -164,7 +181,13 @@ export default function DocumentEditor({
           </button>
         </div>
       </div>
-      <RichTextEditor initial_content={initial_content} on_change={handle_content_change} />
+      <RichTextEditor
+        initial_content={initial_content}
+        on_change={handle_content_change}
+        initial_bitmap_layout={initial_bitmap_layout}
+        bitmap_layout_enabled={bitmap_layout_enabled}
+        on_bitmap_layout_change={handle_bitmap_layout_change}
+      />
       <div className="document-stats-bar" aria-label="文档字数统计">
         <span className="document-stat-item" title="按中文逐字、连续英文与数字逐词统计">
           字数 <strong>{format_count(content_stats.word_count)}</strong>

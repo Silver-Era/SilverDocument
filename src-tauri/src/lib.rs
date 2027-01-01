@@ -176,6 +176,11 @@ pub fn run() {
             commands::asset::asset_local_data_url,
             commands::asset::asset_info,
             commands::asset::asset_path,
+            commands::asset::asset_rename,
+            commands::asset::asset_gc_run,
+            commands::asset::asset_trash_list,
+            commands::asset::asset_trash_restore,
+            commands::asset::asset_trash_clear,
             commands::search::search_query,
         ])
         .run(tauri::generate_context!())

@@ -244,6 +244,89 @@
   font-size: 10.5px;
 }
 
+.bookmark-document-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.bookmark-tree-node {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.bookmark-tree-children {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.bookmark-directory-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.bookmark-dir-toggle {
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.bookmark-dir-toggle:hover {
+  background: #fff;
+  color: var(--color-accent);
+}
+
+.bookmark-dir-badge {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  background: #e3e8ef;
+  color: var(--color-ink-soft);
+  font-size: 10px;
+}
+
+.bookmark-directory-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-ink-soft);
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bookmark-missing-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 3px;
+  border-top: 1px dashed var(--color-border);
+}
+
+.bookmark-group-title {
+  padding: 0 4px;
+  color: var(--color-muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+
 .bookmark-document-link {
   display: flex;
   align-items: center;

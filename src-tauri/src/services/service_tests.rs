@@ -2406,3 +2406,548 @@ fn asset_import_bytes_and_local_image_preview() {
     std::fs::write(&text_path, b"plain text").expect("写入非图片测试文件失败");
     assert!(asset_service::local_image_data_url(&text_path.to_string_lossy()).is_err());
 }
+
+#[test]
+fn bitmap_layout_persists_and_indexes_bitmap_text_and_assets() {
+    let (dir, state) = temp_state();
+    create_library_in(dir.path(), &state);
+    let layout_hash = "d".repeat(64);
+    let (book_id, doc_id) = state
+        .with_session(|session| {
+            let book = book_service::create_book(session, "位图书")?;
+            let document =
+                document_service::create_document(session, &book.id, None, "位图文档")?;
+            let content = json!({
+                "type": "doc",
+                "content": [
+                    {
+                        "type": "bitmapMixedBlock",
+                        "attrs": {
+                            "block_id": "block-1",
+                            "text_blocks": [
+                                { "id": "t1", "start_row": 0, "start_col": 0, "text": "位图文本甲" },
+                                { "id": "t2", "start_row": 1, "start_col": 2, "text": "bitmap words" }
+                            ]
+                        }
+                    }
+                ]
+            });
+            let layout = json!({
+                "nodes": [
+                    {
+                        "block_id": "block-1",
+                        "attachments": [
+                            {
+                                "hash": layout_hash,
+                                "name": "位图附件甲.png",
+                                "mime": "image/png",
+                                "size": 12,
+                                "ext": "png"
+                            }
+                        ]
+                    }
+                ]
+            });
+            let saved = document_service::save_document_with_layout(
+                session,
+                &document.id,
+                Some(" 新标题 ".to_string()),
+                content,
+                Some(layout.clone()),
+            )?;
+            assert_eq!(saved.bitmap_layout, Some(layout));
+            // 非对象位图布局应被拒绝
+            let invalid = document_service::save_document_with_layout(
+                session,
+                &document.id,
+                None,
+                json!({ "type": "doc", "content": [{ "type": "paragraph" }] }),
+                Some(json!(["非法布局"])),
+            );
+            assert_error_code(invalid, "validation");
+            Ok((book.id, document.id))
+        })
+        .expect("保存位图布局文档失败");
+
+    // 重新加载文档应保留位图布局字段与标题
+    let loaded = state
+        .with_session(|session| document_service::load_document(session, &doc_id))
+        .expect("重新加载文档失败");
+    assert_eq!(loaded.title, "新标题");
+    let layout = loaded.bitmap_layout.expect("位图布局应保留");
+    assert_eq!(layout["nodes"][0]["attachments"][0]["hash"], json!(layout_hash));
+
+    // 旧文档 JSON 缺少 bitmap_layout 字段时应兼容为 None
+    let legacy: crate::domain::model::Document = serde_json::from_value(json!({
+        "schema_version": 1,
+        "id": "legacy-doc-id",
+        "book_id": book_id,
+        "title": "旧文档",
+        "content": { "type": "doc", "content": [{ "type": "paragraph" }] },
+        "sort_order": 0,
+        "created_at": "2026-12-20T08:00:00",
+        "updated_at": "2026-12-20T08:00:00"
+    }))
+    .expect("旧文档 JSON 应可反序列化");
+    assert!(legacy.bitmap_layout.is_none());
+
+    // 索引统计应计入位图混合块文本：位图文本甲(5) + bitmap(1) + words(1) = 7 词
+    let stats = state
+        .with_session(|session| stats_service::document_stats(session, &doc_id))
+        .expect("文档统计失败");
+    assert_eq!(stats.word_count, 7);
+    assert_eq!(stats.char_count, 16);
+    let indexed = state
+        .with_session(|session| {
+            let documents = session.index.list_indexed_documents(&book_id)?;
+            let hashes = session.index.document_asset_hashes(&doc_id)?;
+            Ok((documents, hashes))
+        })
+        .expect("查询索引失败");
+    let indexed_doc = indexed
+        .0
+        .iter()
+        .find(|item| item.id == doc_id)
+        .expect("缺少文档索引记录");
+    assert_eq!(indexed_doc.word_count, 7);
+    assert_eq!(indexed_doc.char_count, 16);
+    assert!(indexed_doc.is_hypertext);
+    assert_eq!(indexed.1, vec![layout_hash.clone()]);
+
+    // 位图文本与位图布局附件名称均可被全文检索命中
+    state
+        .with_session(|session| {
+            let text_hits =
+                search_service::search_query(session, "位图文本甲", Some("documents"))?;
+            assert_eq!(text_hits.len(), 1);
+            assert_eq!(text_hits[0].id, doc_id);
+            let name_hits =
+                search_service::search_query(session, "位图附件甲", Some("documents"))?;
+            assert_eq!(name_hits.len(), 1);
+            assert_eq!(name_hits[0].id, doc_id);
+            Ok(())
+        })
+        .expect("位图检索测试失败");
+}
+
+#[test]
+fn rename_asset_updates_all_references_and_index_text() {
+    let (dir, state) = temp_state();
+    create_library_in(dir.path(), &state);
+    let bytes = b"\x89PNG\r\n\x1a\nrename-asset-test-bytes".to_vec();
+    let asset = state
+        .with_session(|session| {
+            asset_service::import_asset_bytes(
+                session,
+                bytes.clone(),
+                "旧名.png",
+                "image/png",
+                "png",
+            )
+        })
+        .expect("导入测试附件失败");
+    let hash = asset.hash.clone();
+    let make_content = |name: &str| {
+        json!({
+            "type": "doc",
+            "content": [
+                {
+                    "type": "paragraph",
+                    "content": [
+                        {
+                            "type": "attachment",
+                            "attrs": {
+                                "hash": hash,
+                                "name": name,
+                                "mime": "image/png",
+                                "size": 1,
+                                "ext": "png"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "type": "gallery",
+                    "attrs": {
+                        "layout": "grid",
+                        "images": [
+                            {
+                                "hash": hash,
+                                "name": name,
+                                "mime": "image/png",
+                                "size": 1,
+                                "ext": "png"
+                            }
+                        ]
+                    }
+                }
+            ]
+        })
+    };
+    let make_layout = |name: &str| {
+        json!({
+            "nodes": [
+                {
+                    "attachments": [
+                        {
+                            "hash": hash,
+                            "name": name,
+                            "mime": "image/png",
+                            "size": 1,
+                            "ext": "png"
+                        }
+                    ]
+                }
+            ]
+        })
+    };
+    let (book_id, doc_id, note_id) = state
+        .with_session(|session| {
+            let book = book_service::create_book(session, "重命名书")?;
+            let document = document_service::create_document(session, &book.id, None, "引用文档")?;
+            document_service::save_document_with_layout(
+                session,
+                &document.id,
+                None,
+                make_content("旧名.png"),
+                Some(make_layout("旧名.png")),
+            )?;
+            // 文件链附件链项
+            file_chain_service::add_attachment_item(session, &book.id, &hash, None)?;
+            let note = note_service::create_note(session, "引用小记")?;
+            note_service::save_note(session, &note.id, None, make_content("旧名.png"))?;
+            Ok((book.id, document.id, note.id))
+        })
+        .expect("准备重命名引用数据失败");
+
+    let renamed = state
+        .with_session(|session| asset_service::rename_asset(session, &hash, "  新名.png  "))
+        .expect("全局重命名附件失败");
+    assert_eq!(renamed.original_name, "新名.png");
+    assert_eq!(renamed.hash, hash);
+
+    state
+        .with_session(|session| {
+            // 元数据已更新
+            let info = asset_service::asset_info(session, &hash)?;
+            assert_eq!(info.original_name, "新名.png");
+            // 文档正文与位图布局中的名称均已更新
+            let document = document_service::load_document(session, &doc_id)?;
+            assert_eq!(document.content, make_content("新名.png"));
+            assert_eq!(document.bitmap_layout, Some(make_layout("新名.png")));
+            // 文件链附件链项的名称与标题均已更新
+            let chain = file_chain_service::get_file_chain(session, &book_id)?;
+            let item = chain
+                .items
+                .iter()
+                .find(|item| item.kind == "attachment" && item.asset_hash.as_deref() == Some(hash.as_str()))
+                .expect("缺少文件链附件项");
+            assert_eq!(item.asset_name.as_deref(), Some("新名.png"));
+            assert_eq!(item.title, "新名.png");
+            // 小记正文名称已更新
+            let note = note_service::load_note(session, &note_id)?;
+            assert_eq!(note.content, make_content("新名.png"));
+            // 索引文本刷新：新名可命中、旧名不再命中
+            let new_doc_hits = search_service::search_query(session, "新名.png", Some("documents"))?;
+            assert_eq!(new_doc_hits.len(), 1);
+            let new_note_hits = search_service::search_query(session, "新名.png", Some("notes"))?;
+            assert_eq!(new_note_hits.len(), 1);
+            let old_doc_hits = search_service::search_query(session, "旧名.png", Some("documents"))?;
+            assert!(old_doc_hits.is_empty());
+            let old_note_hits = search_service::search_query(session, "旧名.png", Some("notes"))?;
+            assert!(old_note_hits.is_empty());
+            // 校验与未找到错误
+            assert_error_code(
+                asset_service::rename_asset(session, &hash, "   "),
+                "validation",
+            );
+            assert_error_code(
+                asset_service::rename_asset(session, &"f".repeat(64), "任意名.png"),
+                "not_found",
+            );
+            Ok(())
+        })
+        .expect("校验重命名结果失败");
+}
+
+#[test]
+fn gc_moves_unreferenced_assets_to_trash_and_restores() {
+    let (dir, state) = temp_state();
+    create_library_in(dir.path(), &state);
+    // 准备 6 个被引用附件与 2 个未引用附件（其中一个无扩展名）
+    let import = |state: &AppState, label: &str, ext: &str| -> crate::domain::model::AssetMeta {
+        let bytes = format!("gc-test-bytes-{label}").into_bytes();
+        let name = if ext.is_empty() {
+            format!("{label}")
+        } else {
+            format!("{label}.{ext}")
+        };
+        state
+            .with_session(|session| {
+                asset_service::import_asset_bytes(session, bytes.clone(), &name, "image/png", ext)
+            })
+            .expect("导入 GC 测试附件失败")
+    };
+    let doc_asset = import(&state, "文档附件", "png");
+    let gallery_asset = import(&state, "图集附件", "png");
+    let bitmap_asset = import(&state, "位图附件", "png");
+    let cover_asset = import(&state, "书封附件", "png");
+    let note_asset = import(&state, "小记附件", "png");
+    let chain_asset = import(&state, "文件链附件", "png");
+    let trash_asset = import(&state, "未引用附件", "png");
+    let trash_no_ext = import(&state, "无扩展名附件", "");
+
+    let (_book_id, _doc_id) = state
+        .with_session(|session| {
+            let book = book_service::create_book(session, "回收测试书")?;
+            book_service::set_book_cover(
+                session,
+                &book.id,
+                "front",
+                Some(cover_asset.hash.clone()),
+            )?;
+            let document = document_service::create_document(session, &book.id, None, "引用文档")?;
+            let content = json!({
+                "type": "doc",
+                "content": [
+                    {
+                        "type": "paragraph",
+                        "content": [
+                            {
+                                "type": "attachment",
+                                "attrs": {
+                                    "hash": doc_asset.hash,
+                                    "name": doc_asset.original_name,
+                                    "mime": doc_asset.mime,
+                                    "size": doc_asset.size,
+                                    "ext": doc_asset.ext
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "type": "gallery",
+                        "attrs": {
+                            "layout": "grid",
+                            "images": [
+                                {
+                                    "hash": gallery_asset.hash,
+                                    "name": gallery_asset.original_name,
+                                    "mime": gallery_asset.mime,
+                                    "size": gallery_asset.size,
+                                    "ext": gallery_asset.ext
+                                }
+                            ]
+                        }
+                    }
+                ]
+            });
+            let layout = json!({
+                "nodes": [
+                    {
+                        "attachments": [
+                            {
+                                "hash": bitmap_asset.hash,
+                                "name": bitmap_asset.original_name,
+                                "mime": bitmap_asset.mime,
+                                "size": bitmap_asset.size,
+                                "ext": bitmap_asset.ext
+                            }
+                        ]
+                    }
+                ]
+            });
+            document_service::save_document_with_layout(
+                session,
+                &document.id,
+                None,
+                content,
+                Some(layout),
+            )?;
+            file_chain_service::add_attachment_item(session, &book.id, &chain_asset.hash, None)?;
+            let note = note_service::create_note(session, "引用小记")?;
+            note_service::save_note(
+                session,
+                &note.id,
+                None,
+                json!({
+                    "type": "doc",
+                    "content": [
+                        {
+                            "type": "paragraph",
+                            "content": [
+                                {
+                                    "type": "attachment",
+                                    "attrs": {
+                                        "hash": note_asset.hash,
+                                        "name": note_asset.original_name,
+                                        "mime": note_asset.mime,
+                                        "size": note_asset.size,
+                                        "ext": note_asset.ext
+                                    }
+                                }
+                            ]
+                        }
+                    ]
+                }),
+            )?;
+            Ok((book.id, document.id))
+        })
+        .expect("准备 GC 引用数据失败");
+
+    // 执行 GC：仅两个未引用附件进入隔离区
+    let report = state
+        .with_session(asset_service::gc_collect_unreferenced_assets)
+        .expect("执行附件垃圾回收失败");
+    assert_eq!(report.moved_count, 2);
+    assert_eq!(report.kept_count, 6);
+    assert_eq!(report.moved_bytes, trash_asset.size + trash_no_ext.size);
+    assert!(!report.batch_id.is_empty());
+    assert_eq!(report.moved.len(), 2);
+
+    state
+        .with_session(|session| {
+            assert_eq!(session.index.asset_count()?, 6);
+            // 未引用附件的元数据与二进制已移出 assets
+            for moved in [&trash_asset, &trash_no_ext] {
+                assert!(!session.store.paths().asset_meta_file(&moved.hash)?.exists());
+                let blob = session.store.paths().asset_blob_file(&moved.hash, &moved.ext)?;
+                assert!(!blob.exists());
+            }
+            // 被引用附件仍保留
+            assert!(session.store.paths().asset_meta_file(&doc_asset.hash)?.exists());
+            let doc_blob = session.store.paths().asset_blob_file(&doc_asset.hash, &doc_asset.ext)?;
+            assert!(doc_blob.exists());
+            // 隔离区中可见两个条目，按原名称排序
+            let trashed = asset_service::list_trashed_assets(session)?;
+            assert_eq!(trashed.len(), 2);
+            assert!(trashed.iter().all(|entry| entry.batch_id == report.batch_id));
+            assert!(trashed.windows(2).all(|pair| pair[0].original_name <= pair[1].original_name));
+            let first = trashed
+                .iter()
+                .find(|entry| entry.hash == trash_asset.hash)
+                .expect("隔离区缺少已回收附件");
+            assert_eq!(first.original_name, trash_asset.original_name);
+            assert_eq!(first.ext, "png");
+            let second = trashed
+                .iter()
+                .find(|entry| entry.hash == trash_no_ext.hash)
+                .expect("隔离区缺少无扩展名附件");
+            assert_eq!(second.ext, "");
+            // 隔离区批次目录中元数据与二进制文件名正确
+            let batch_dir = session.store.paths().trash_assets_dir().join(&report.batch_id);
+            assert!(batch_dir.join(format!("{}.json", trash_asset.hash)).is_file());
+            assert!(batch_dir.join(format!("{}.png", trash_asset.hash)).is_file());
+            assert!(batch_dir.join(format!("{}.json", trash_no_ext.hash)).is_file());
+            assert!(batch_dir.join(&trash_no_ext.hash).is_file());
+            Ok(())
+        })
+        .expect("检查 GC 结果失败");
+
+    // 恢复两个附件后文件与索引恢复，批次目录被清理
+    state
+        .with_session(|session| {
+            let restored = asset_service::restore_trashed_asset(
+                session,
+                &report.batch_id,
+                &trash_asset.hash,
+            )?;
+            assert_eq!(restored, trash_asset);
+            assert_eq!(session.index.asset_count()?, 7);
+            let blob_path = session.store.paths().asset_blob_file(&trash_asset.hash, &trash_asset.ext)?;
+            assert!(blob_path.is_file());
+            let restored_no_ext = asset_service::restore_trashed_asset(
+                session,
+                &report.batch_id,
+                &trash_no_ext.hash,
+            )?;
+            assert_eq!(restored_no_ext, trash_no_ext);
+            let no_ext_blob = session.store.paths().asset_blob_file(&trash_no_ext.hash, "")?;
+            assert!(no_ext_blob.is_file());
+            assert_eq!(session.index.asset_count()?, 8);
+            assert!(asset_service::list_trashed_assets(session)?.is_empty());
+            let batch_dir = session.store.paths().trash_assets_dir().join(&report.batch_id);
+            assert!(!batch_dir.exists());
+            // 恢复不存在的附件返回未找到
+            assert_error_code(
+                asset_service::restore_trashed_asset(session, &report.batch_id, &trash_asset.hash),
+                "not_found",
+            );
+            Ok(())
+        })
+        .expect("恢复隔离区附件失败");
+
+    // 再次 GC：恢复后仍未引用，重新进入隔离区
+    let second_report = state
+        .with_session(asset_service::gc_collect_unreferenced_assets)
+        .expect("二次附件垃圾回收失败");
+    assert_eq!(second_report.moved_count, 2);
+    assert_ne!(second_report.batch_id, report.batch_id);
+
+    // 恢复后重复导入场景：已存在同哈希附件时直接清理隔离区副本并返回现有元数据
+    let reimported = state
+        .with_session(|session| {
+            asset_service::import_asset_bytes(
+                session,
+                "gc-test-bytes-未引用附件".as_bytes().to_vec(),
+                "重新导入.png",
+                "image/png",
+                "png",
+            )
+        })
+        .expect("重复导入附件失败");
+    assert_eq!(reimported.hash, trash_asset.hash);
+    state
+        .with_session(|session| {
+            let restored = asset_service::restore_trashed_asset(
+                session,
+                &second_report.batch_id,
+                &trash_asset.hash,
+            )?;
+            assert_eq!(restored.original_name, "重新导入.png");
+            assert_eq!(restored.hash, trash_asset.hash);
+            let trashed = asset_service::list_trashed_assets(session)?;
+            assert_eq!(trashed.len(), 1);
+            assert_eq!(trashed[0].hash, trash_no_ext.hash);
+            // 清空隔离区：返回清理条目数并重建空目录
+            let removed = asset_service::clear_trash(session)?;
+            assert_eq!(removed, 1);
+            assert!(asset_service::list_trashed_assets(session)?.is_empty());
+            let trash_root = session.store.paths().trash_assets_dir();
+            assert!(trash_root.is_dir());
+            assert_eq!(fs::read_dir(&trash_root).expect("读取隔离区目录失败").count(), 0);
+            Ok(())
+        })
+        .expect("重复导入与清空隔离区测试失败");
+}
+
+#[test]
+fn open_library_auto_gc_moves_unreferenced_assets_to_trash() {
+    let (dir, state) = temp_state();
+    let info = create_library_in(dir.path(), &state);
+    let orphan = state
+        .with_session(|session| {
+            asset_service::import_asset_bytes(
+                session,
+                b"auto-gc-orphan-bytes".to_vec(),
+                "孤儿附件.png",
+                "image/png",
+                "png",
+            )
+        })
+        .expect("导入未引用附件失败");
+    library_service::close_library(&state).expect("关闭文档库失败");
+
+    // 重新打开已有文档库时自动回收未引用附件，不阻断打开
+    library_service::open_library(&state, &info.root).expect("重新打开文档库失败");
+    state
+        .with_session(|session| {
+            assert_eq!(session.index.asset_count()?, 0);
+            let trashed = asset_service::list_trashed_assets(session)?;
+            assert_eq!(trashed.len(), 1);
+            assert_eq!(trashed[0].hash, orphan.hash);
+            assert_eq!(trashed[0].original_name, "孤儿附件.png");
+            Ok(())
+        })
+        .expect("检查自动回收结果失败");
+}

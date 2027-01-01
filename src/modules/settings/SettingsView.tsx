@@ -1,6 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { DefaultLibrary, LibraryInfo } from "../../shared/ipc/types";
+import AssetGarbagePanel from "./AssetGarbagePanel";
 import EditorPreferencesPanel from "./EditorPreferencesPanel";
+import {
+  FILE_CHAIN_AUTO_REBUILD_EVENT,
+  load_file_chain_auto_rebuild,
+  normalize_file_chain_auto_rebuild,
+  save_file_chain_auto_rebuild,
+} from "./file_chain_preferences";
 import KeybindingsPanel from "./KeybindingsPanel";
 import LibraryStatsPanel from "./LibraryStatsPanel";
 import ShortcutWordsPanel from "./ShortcutWordsPanel";
@@ -17,6 +24,54 @@ const SETTINGS_PAGES: { id: SettingsPageId; label: string; hint: string }[] = [
   { id: "keybindings", label: "快捷键", hint: "编辑器快捷键键位设置" },
   { id: "shortcuts", label: "快捷词", hint: "快捷词列表管理" },
 ];
+
+// 文件链自动重建开关面板（修改立即保存并广播事件）
+function FileChainAutoRebuildSetting() {
+  const [enabled, set_enabled] = useState<boolean>(() => load_file_chain_auto_rebuild());
+
+  // 监听偏好变更事件，保持界面状态与存储同步
+  useEffect(() => {
+    function handle_change(event: Event) {
+      const detail = (event as CustomEvent).detail;
+      set_enabled(normalize_file_chain_auto_rebuild(detail));
+    }
+    window.addEventListener(FILE_CHAIN_AUTO_REBUILD_EVENT, handle_change);
+    return () => window.removeEventListener(FILE_CHAIN_AUTO_REBUILD_EVENT, handle_change);
+  }, []);
+
+  // 切换自动重建开关并立即持久化
+  function handle_toggle(next: boolean) {
+    set_enabled(save_file_chain_auto_rebuild(next));
+  }
+
+  return (
+    <div
+      className="panel-card editor-preferences-panel"
+      data-setting-file-chain-auto-rebuild={enabled ? "true" : "false"}
+    >
+      <h2>文件链</h2>
+      <div className="editor-pref-row">
+        <div className="editor-pref-label">
+          <strong>文件链自动重建</strong>
+          <span>
+            开启后，打开某本书的文件链页签时会自动按目录树顺序重建文档链项（保留附件项）
+          </span>
+        </div>
+        <div className="editor-pref-control">
+          <label className="setting-switch">
+            <input
+              type="checkbox"
+              checked={enabled}
+              aria-label="文件链自动重建"
+              onChange={(event) => handle_toggle(event.target.checked)}
+            />
+            <span>{enabled ? "已开启" : "已关闭"}</span>
+          </label>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 interface SettingsViewProps {
   library_info: LibraryInfo;
@@ -131,6 +186,7 @@ export default function SettingsView({
               </button>
             </div>
             <LibraryStatsPanel />
+            <AssetGarbagePanel />
           </>
         )}
 
@@ -138,6 +194,7 @@ export default function SettingsView({
           <>
             <StartupInterfacePanel />
             <EditorPreferencesPanel />
+            <FileChainAutoRebuildSetting />
           </>
         )}
 

@@ -5,6 +5,7 @@ import { build_asset_url } from "../../shared/utils/asset";
 import { highlight_code } from "../../shared/utils/code_highlight";
 import { format_size } from "../../shared/utils/format";
 import GalleryDisplay from "../editor/gallery_display";
+import BitmapMixedReadOnly from "../editor/bitmap_readonly";
 import {
   compute_image_placement,
   normalize_image_layout,
@@ -29,6 +30,8 @@ interface DocumentReaderProps {
   content: ProseMirrorDoc;
   // 可选标题锚点文本
   anchor?: string | null;
+  // 文档级位图混排布局（特殊附件与文字混排）
+  layout?: unknown;
 }
 
 // 递归收集节点纯文本
@@ -142,21 +145,21 @@ function ReaderAttachment({ attrs }: { attrs?: Record<string, unknown> }) {
 }
 
 // 渲染列表项内容（段落直接内联，嵌套列表递归渲染）
-function render_list_item(item: AnyNode, key: string): ReactNode {
+function render_list_item(item: AnyNode, key: string, layout: unknown): ReactNode {
   const blocks = Array.isArray(item.content) ? item.content : [];
   return (
     <span key={key} className="reader-list-item-content">
       {blocks.map((child, index) => {
         if (child.type === "paragraph")
           return <span key={`${key}-p${index}`}>{render_inline(child.content, `${key}-p${index}`)}</span>;
-        return render_block(child, `${key}-b${index}`);
+        return render_block(child, `${key}-b${index}`, layout);
       })}
     </span>
   );
 }
 
 // 渲染块级节点
-function render_block(node: AnyNode, key: string): ReactNode {
+function render_block(node: AnyNode, key: string, layout: unknown): ReactNode {
   switch (node.type) {
     case "paragraph": {
       const inline = render_inline(node.content, key);
@@ -177,13 +180,13 @@ function render_block(node: AnyNode, key: string): ReactNode {
       return createElement(
         list_tag,
         { key, className: "reader-list" },
-        (node.content ?? []).map((item, index) => render_list_item(item, `${key}-li${index}`)),
+        (node.content ?? []).map((item, index) => render_list_item(item, `${key}-li${index}`, layout)),
       );
     }
     case "blockquote":
       return (
         <blockquote key={key} className="reader-blockquote">
-          {(node.content ?? []).map((child, index) => render_block(child, `${key}-q${index}`))}
+          {(node.content ?? []).map((child, index) => render_block(child, `${key}-q${index}`, layout))}
         </blockquote>
       );
     case "codeBlock": {
@@ -222,6 +225,15 @@ function render_block(node: AnyNode, key: string): ReactNode {
     }
     case "attachment":
       return <ReaderAttachment key={key} attrs={node.attrs} />;
+    case "bitmapMixedBlock":
+      return (
+        <BitmapMixedReadOnly
+          key={key}
+          layout_raw={layout}
+          block_id={typeof node.attrs?.block_id === "string" ? node.attrs.block_id : ""}
+          text_blocks_raw={node.attrs?.text_blocks ?? []}
+        />
+      );
     case "encryptedText":
       return (
         <p key={key}>
@@ -237,7 +249,7 @@ function render_block(node: AnyNode, key: string): ReactNode {
         return <p key={key}>{render_inline(children, key)}</p>;
       return (
         <div key={key}>
-          {children.map((child, index) => render_block(child, `${key}-c${index}`))}
+          {children.map((child, index) => render_block(child, `${key}-c${index}`, layout))}
         </div>
       );
     }
@@ -245,7 +257,7 @@ function render_block(node: AnyNode, key: string): ReactNode {
 }
 
 // 只读文档阅读视图（支持标题锚点定位）
-export default function DocumentReader({ content, anchor }: DocumentReaderProps) {
+export default function DocumentReader({ content, anchor, layout }: DocumentReaderProps) {
   const container_ref = useRef<HTMLDivElement | null>(null);
   const blocks = (Array.isArray(content.content) ? content.content : []) as AnyNode[];
 
@@ -267,7 +279,7 @@ export default function DocumentReader({ content, anchor }: DocumentReaderProps)
 
   return (
     <div className="document-reader" ref={container_ref}>
-      {blocks.map((block, index) => render_block(block, `b${index}`))}
+      {blocks.map((block, index) => render_block(block, `b${index}`, layout))}
     </div>
   );
 }

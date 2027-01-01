@@ -69,6 +69,24 @@ fn collect_text_nodes(value: &Value, out: &mut String) {
                     out.push('\n');
                 }
             }
+            // 位图混合块需要额外计入其文本块文本
+            if map.get("type").and_then(Value::as_str) == Some("bitmapMixedBlock") {
+                if let Some(blocks) = map
+                    .get("attrs")
+                    .and_then(Value::as_object)
+                    .and_then(|attrs| attrs.get("text_blocks"))
+                    .and_then(Value::as_array)
+                {
+                    for block in blocks {
+                        if let Some(text) = block.get("text").and_then(Value::as_str) {
+                            if !text.is_empty() {
+                                out.push_str(text);
+                                out.push('\n');
+                            }
+                        }
+                    }
+                }
+            }
             for child in map.values() {
                 collect_text_nodes(child, out);
             }

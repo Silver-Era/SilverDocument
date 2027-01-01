@@ -11,7 +11,11 @@ import { build_asset_url } from "../../shared/utils/asset";
 import { format_size } from "../../shared/utils/format";
 import VideoPlayer from "../../shared/components/VideoPlayer";
 import {
-  ATTACHMENT_IMAGE_LAYOUTS,
+  apply_asset_global_rename,
+  format_rename_error,
+  prompt_attachment_rename,
+} from "./attachment_rename";
+import {
   compute_image_placement,
   normalize_image_layout,
   normalize_image_offset,
@@ -38,17 +42,6 @@ interface ResizeSession {
   start_scale: number;
   base_width: number;
   latest_scale: number;
-}
-
-// 图片位图坐标拖拽会话状态
-interface MoveSession {
-  pointer_id: number;
-  start_x: number;
-  start_y: number;
-  start_offset_x: number;
-  start_offset_y: number;
-  latest_x: number;
-  latest_y: number;
 }
 
 // 附件缩放进阶（1%，细粒度微调）
@@ -82,7 +75,7 @@ function compute_base_width(media_kind: string, natural_width: number): number {
 }
 
 // 附件节点视图：行内流式排列、拖拽移动、拉拽缩放与实时占用尺寸显示
-function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeViewProps) {
+function AttachmentView({ editor, node, deleteNode, updateAttributes, selected }: NodeViewProps) {
   const attrs = node.attrs as AttachmentAttrs;
   const mime = attrs.mime || "application/octet-stream";
   const display_name = attrs.name || "未命名附件";
@@ -95,17 +88,11 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
   // 拉拽缩放过程中的临时比例（松手后才写入节点属性）
   const [preview_scale, set_preview_scale] = useState<number | null>(null);
   const [resizing, set_resizing] = useState(false);
-  // 位图坐标拖拽中的临时坐标与状态
-  const [preview_offset, set_preview_offset] = useState<{ x: number; y: number } | null>(null);
-  const [moving, set_moving] = useState(false);
   // 缩放时实时显示占用尺寸（宽 × 高）
   const [occupied_size, set_occupied_size] = useState<{ width: number; height: number } | null>(null);
   const [show_size_badge, set_show_size_badge] = useState(false);
-  // 自定义宽度输入框（px）与聚焦状态
-  const [width_input, set_width_input] = useState("");
-  const [width_input_focused, set_width_input_focused] = useState(false);
+  const [rename_error, set_rename_error] = useState<string | null>(null);
   const resize_session_ref = useRef<ResizeSession | null>(null);
-  const move_session_ref = useRef<MoveSession | null>(null);
   const hide_badge_timer_ref = useRef<number | null>(null);
 
   // 判断附件类别
@@ -120,21 +107,17 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
   // 显示宽度按比例自由伸缩，不再限制最大宽度与最小宽度
   const display_width = Math.max(1, base_width * effective_scale);
   const display_percent = Math.round(effective_scale * 10000) / 100;
-  // 图片位图布局与自由坐标（仅图片附件生效）
+  // 兼容历史图片位图布局字段（仅用于旧文档渲染，不再提供编辑控件）
   const image_layout = normalize_image_layout(attrs.layout);
   const committed_offset_x = normalize_image_offset(attrs.offset_x);
   const committed_offset_y = normalize_image_offset(attrs.offset_y);
-  const active_offset_x = preview_offset ? preview_offset.x : committed_offset_x;
-  const active_offset_y = preview_offset ? preview_offset.y : committed_offset_y;
   const placement_style = is_image
-    ? compute_image_placement(image_layout, active_offset_x, active_offset_y)
+    ? compute_image_placement(image_layout, committed_offset_x, committed_offset_y)
     : undefined;
   const size_text = occupied_size
     ? `${occupied_size.width} × ${occupied_size.height} px`
     : `${Math.round(display_width)} px`;
-  const badge_text = moving || preview_offset
-    ? `x ${Math.round(active_offset_x)} · y ${Math.round(active_offset_y)} px`
-    : `${size_text} · ${display_percent}%`;
+  const badge_text = `${size_text} · ${display_percent}%`;
 
   // 读取已缓存媒体的原始尺寸（避免加载动画造成的宽度跳变）
   useEffect(() => {
@@ -174,12 +157,6 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
     measure_occupied();
   }, [display_width, natural_width, measure_occupied]);
 
-  // 宽度输入框未聚焦时同步显示当前宽度
-  useEffect(() => {
-    if (!width_input_focused)
-      set_width_input(String(Math.round(display_width)));
-  }, [display_width, width_input_focused]);
-
   // 卸载时清理尺寸徽标计时器
   useEffect(() => {
     return () => {
@@ -206,95 +183,26 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
     flash_size_badge();
   }
 
-  // 按自定义宽度（px）精确设置缩放比例
-  function apply_custom_width(raw_value: string) {
-    const numeric = Number(raw_value);
-    // 仅接受合法正数宽度
-    if (!Number.isFinite(numeric) || numeric <= 0)
-      return;
-    const next_scale = sanitize_scale(numeric / Math.max(1, base_width));
-    updateAttributes({ scale: next_scale });
-    flash_size_badge();
-  }
-
   // 重置缩放比例
   function reset_scale() {
     updateAttributes({ scale: 1 });
     flash_size_badge();
   }
 
-  // 切换图片位图布局
-  function apply_image_layout(layout: string) {
-    updateAttributes({ layout });
-  }
-
-  // 重置图片位图坐标
-  function reset_image_offset() {
-    updateAttributes({ offset_x: 0, offset_y: 0 });
-    flash_size_badge();
-  }
-
-  // 开始拖拽图片位图坐标
-  function handle_move_pointer_down(event: ReactPointerEvent<HTMLSpanElement>) {
-    event.preventDefault();
-    event.stopPropagation();
-    if (move_session_ref.current)
+  // 重命名附件（仅当前引用或全局所有引用）
+  async function handle_rename() {
+    set_rename_error(null);
+    const choice = prompt_attachment_rename(attrs.name || "未命名附件");
+    if (!choice)
       return;
-    const handle = event.currentTarget;
     try {
-      handle.setPointerCapture(event.pointerId);
-    } catch {
-      // 指针捕获不可用时依赖元素上的冒泡事件
+      if (choice.apply_all)
+        await apply_asset_global_rename(editor, attrs.hash, choice.name);
+      else
+        updateAttributes({ name: choice.name });
+    } catch (err) {
+      set_rename_error(format_rename_error(err));
     }
-    move_session_ref.current = {
-      pointer_id: event.pointerId,
-      start_x: event.clientX,
-      start_y: event.clientY,
-      start_offset_x: committed_offset_x,
-      start_offset_y: committed_offset_y,
-      latest_x: committed_offset_x,
-      latest_y: committed_offset_y,
-    };
-    set_preview_offset({ x: committed_offset_x, y: committed_offset_y });
-    set_moving(true);
-    set_show_size_badge(true);
-    if (hide_badge_timer_ref.current !== null) {
-      window.clearTimeout(hide_badge_timer_ref.current);
-      hide_badge_timer_ref.current = null;
-    }
-  }
-
-  // 拖拽图片位图坐标中实时更新位置
-  function handle_move_pointer_move(event: ReactPointerEvent<HTMLSpanElement>) {
-    const session = move_session_ref.current;
-    if (!session || session.pointer_id !== event.pointerId)
-      return;
-    event.preventDefault();
-    const next_x = normalize_image_offset(session.start_offset_x + (event.clientX - session.start_x));
-    const next_y = normalize_image_offset(session.start_offset_y + (event.clientY - session.start_y));
-    session.latest_x = next_x;
-    session.latest_y = next_y;
-    set_preview_offset({ x: next_x, y: next_y });
-  }
-
-  // 结束拖拽图片位图坐标并提交
-  function finish_move(event: ReactPointerEvent<HTMLSpanElement>) {
-    const session = move_session_ref.current;
-    if (!session || session.pointer_id !== event.pointerId)
-      return;
-    move_session_ref.current = null;
-    try {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    } catch {
-      // 忽略已释放的指针捕获
-    }
-    const final_x = session.latest_x;
-    const final_y = session.latest_y;
-    set_preview_offset(null);
-    set_moving(false);
-    if (Math.abs(final_x - committed_offset_x) > 0.05 || Math.abs(final_y - committed_offset_y) > 0.05)
-      updateAttributes({ offset_x: final_x, offset_y: final_y });
-    flash_size_badge();
   }
 
   // 开始拉拽缩放
@@ -360,17 +268,16 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
   return (
     <NodeViewWrapper
       as="span"
-      className={`attachment-node${is_image ? " attachment-node-image" : ""}${selected ? " attachment-node-selected" : ""}${resizing ? " attachment-node-resizing" : ""}${moving ? " attachment-node-moving" : ""}`}
+      className={`attachment-node${is_image ? " attachment-node-image" : ""}${selected ? " attachment-node-selected" : ""}${resizing ? " attachment-node-resizing" : ""}`}
       contentEditable={false}
       data-attachment="true"
       data-attachment-kind={media_kind}
       data-bitmap={is_image ? "true" : "false"}
       data-scale={effective_scale}
       data-image-layout={is_image ? image_layout : undefined}
-      data-offset-x={is_image ? active_offset_x : undefined}
-      data-offset-y={is_image ? active_offset_y : undefined}
+      data-offset-x={is_image ? committed_offset_x : undefined}
+      data-offset-y={is_image ? committed_offset_y : undefined}
       data-resizing={resizing ? "true" : "false"}
-      data-moving={moving ? "true" : "false"}
       style={{ width: `${display_width}px`, ...placement_style }}
     >
       <span className={`attachment-card${is_image ? " attachment-card-bitmap" : ""}`} ref={card_ref}>
@@ -382,43 +289,15 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
           {!is_image && (
             <span className="attachment-name" title={display_name}>{display_name}</span>
           )}
-          {is_image && (
-            <span className="attachment-layout-controls" role="group" aria-label="图片位图布局">
-              {ATTACHMENT_IMAGE_LAYOUTS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`attachment-layout-button${image_layout === item.id ? " attachment-layout-button-active" : ""}`}
-                  title={item.title}
-                  aria-pressed={image_layout === item.id}
-                  data-image-layout-button={item.id}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => apply_image_layout(item.id)}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </span>
-          )}
-          {is_image && (
-            <span
-              className="attachment-move-handle"
-              role="button"
-              aria-label="拖拽定位图片"
-              title="按住拖拽自由定位图片（调整位图坐标 x / y）"
-              data-image-move-handle="true"
-              onPointerDown={handle_move_pointer_down}
-              onPointerMove={handle_move_pointer_move}
-              onPointerUp={finish_move}
-              onPointerCancel={finish_move}
-              onMouseDown={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-              }}
-            >
-              ✥
-            </span>
-          )}
+          <button
+            type="button"
+            className="attachment-tool"
+            title="重命名附件"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => void handle_rename()}
+          >
+            重命名
+          </button>
           <span className="attachment-scale-controls">
             <button
               type="button"
@@ -444,34 +323,6 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
             >
               ＋
             </button>
-            {is_image && (
-              <span className="attachment-width-control" title="自定义图片宽度（px），支持任意大小与小数">
-                <input
-                  type="number"
-                  className="attachment-width-input"
-                  aria-label="自定义图片宽度"
-                  value={width_input}
-                  min={1}
-                  step="any"
-                  draggable={false}
-                  onMouseDown={(event) => event.stopPropagation()}
-                  onFocus={() => set_width_input_focused(true)}
-                  onChange={(event) => {
-                    set_width_input(event.target.value);
-                    apply_custom_width(event.target.value);
-                  }}
-                  onBlur={() => set_width_input_focused(false)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      apply_custom_width(width_input);
-                      event.currentTarget.blur();
-                    }
-                  }}
-                />
-                <span>px</span>
-              </span>
-            )}
             {Math.abs(effective_scale - 1) > 0.0001 && (
               <button
                 type="button"
@@ -481,17 +332,6 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
                 onClick={reset_scale}
               >
                 1:1
-              </button>
-            )}
-            {is_image && (Math.abs(committed_offset_x) > 0.05 || Math.abs(committed_offset_y) > 0.05) && (
-              <button
-                type="button"
-                className="attachment-tool"
-                title="重置位图坐标（x=0, y=0）"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={reset_image_offset}
-              >
-                坐标归零
               </button>
             )}
           </span>
@@ -505,6 +345,7 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
             移除
           </button>
         </span>
+        {rename_error && <span className="attachment-meta">重命名失败：{rename_error}</span>}
         {is_audio && asset_url && (
           <audio className="attachment-audio" controls src={asset_url} preload="metadata" />
         )}
@@ -540,7 +381,7 @@ function AttachmentView({ node, deleteNode, updateAttributes, selected }: NodeVi
         <span
           className="attachment-size-badge"
           role="status"
-          style={{ display: show_size_badge || resizing || moving ? "block" : "none" }}
+          style={{ display: show_size_badge || resizing ? "block" : "none" }}
         >
           {badge_text}
         </span>
@@ -581,6 +422,14 @@ export const Attachment = Node.create({
       size: { default: 0 },
       ext: { default: "" },
       scale: { default: 1 },
+      // 特殊附件内部标记（图片/视频统一标记，用户界面不可感知）
+      special: {
+        default: false,
+        parseHTML: (element) => element.getAttribute("data-special-attachment") === "true",
+        renderHTML: (attributes) => ({
+          "data-special-attachment": attributes.special ? "true" : "false",
+        }),
+      },
       layout: {
         default: "left",
         parseHTML: (element) => element.getAttribute("data-layout") || "left",

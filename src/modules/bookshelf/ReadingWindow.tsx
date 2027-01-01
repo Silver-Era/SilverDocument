@@ -192,7 +192,11 @@ export default function ReadingWindow({
             ) : error ? (
               <p className="view-error">{error}</p>
             ) : document ? (
-              <DocumentReader content={document.content} anchor={item.anchor} />
+              <DocumentReader
+                content={document.content}
+                anchor={item.anchor}
+                layout={document.bitmap_layout}
+              />
             ) : (
               <p className="muted-text">文档不存在或已被删除。</p>
             )

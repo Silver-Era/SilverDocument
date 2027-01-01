@@ -1,7 +1,9 @@
 use crate::domain::model::{
     AssetMeta, Book, Bookmark, Bookshelf, Directory, Document, FileChain, Library, Note,
 };
-use crate::domain::validation::{ensure_supported_version, validate_document_content};
+use crate::domain::validation::{
+    ensure_supported_version, validate_bitmap_layout, validate_document_content,
+};
 use crate::infra::error::AppError;
 use crate::infra::id::validate_id;
 use crate::storage::atomic::{read_json, remove_dir_all_retry, write_json_atomic};
@@ -251,6 +253,10 @@ impl FileStore {
             validate_id(directory_id)?;
         }
         validate_document_content(&document.content)?;
+        // 位图布局字段存在时同样进行基础校验
+        if let Some(layout) = &document.bitmap_layout {
+            validate_bitmap_layout(layout)?;
+        }
         let path = self.paths.document_file(&document.book_id, &document.id)?;
         write_json_atomic(&path, document)
     }
@@ -263,6 +269,10 @@ impl FileStore {
         let document: Document = read_json(&path)?;
         ensure_supported_version(document.schema_version, "文档")?;
         validate_document_content(&document.content)?;
+        // 位图布局字段存在时同样进行基础校验
+        if let Some(layout) = &document.bitmap_layout {
+            validate_bitmap_layout(layout)?;
+        }
         Ok(document)
     }
 

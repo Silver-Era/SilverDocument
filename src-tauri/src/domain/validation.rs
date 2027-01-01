@@ -91,6 +91,16 @@ pub fn validate_document_content(content: &Value) -> Result<(), AppError> {
     Ok(())
 }
 
+// 校验位图布局字段：仅允许 JSON 对象（空值由调用方以 None 表达）
+pub fn validate_bitmap_layout(layout: &Value) -> Result<(), AppError> {
+    if !layout.is_object() {
+        return Err(AppError::Validation(
+            "位图布局必须是 JSON 对象".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 // 构造空文档正文
 pub fn empty_document_content() -> Value {
     json!({ "type": "doc", "content": [{ "type": "paragraph" }] })

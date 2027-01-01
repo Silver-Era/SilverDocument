@@ -12,6 +12,8 @@ pub const BOOKS_DIR_NAME: &str = "books";
 pub const SHELVES_DIR_NAME: &str = "shelves";
 pub const NOTES_DIR_NAME: &str = "notes";
 pub const ASSETS_DIR_NAME: &str = "assets";
+pub const TRASH_DIR_NAME: &str = "trash";
+pub const TRASH_ASSETS_DIR_NAME: &str = "assets";
 pub const DOCUMENTS_DIR_NAME: &str = "documents";
 pub const DIRECTORIES_DIR_NAME: &str = "directories";
 pub const BOOKMARKS_DIR_NAME: &str = "bookmarks";
@@ -166,6 +168,16 @@ impl LibraryPaths {
         Ok(self.assets_dir().join(&hash[..2]).join(file_name))
     }
 
+    // 获取隔离区根目录（未引用附件移入此处暂存，可恢复）
+    pub fn trash_dir(&self) -> PathBuf {
+        self.root.join(TRASH_DIR_NAME)
+    }
+
+    // 获取附件隔离区目录（按批次存放被回收的附件）
+    pub fn trash_assets_dir(&self) -> PathBuf {
+        self.trash_dir().join(TRASH_ASSETS_DIR_NAME)
+    }
+
     // 确保文档库目录骨架存在
     pub fn ensure_layout(&self) -> Result<(), AppError> {
         for dir in [
@@ -174,6 +186,7 @@ impl LibraryPaths {
             self.shelves_dir(),
             self.notes_dir(),
             self.assets_dir(),
+            self.trash_assets_dir(),
         ] {
             fs::create_dir_all(&dir).map_err(|err| AppError::io(&dir, err))?;
         }

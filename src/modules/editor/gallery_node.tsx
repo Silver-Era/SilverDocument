@@ -6,6 +6,11 @@ import { asset_import } from "../../shared/ipc/asset";
 import { parse_app_error } from "../../shared/ipc/error";
 import GalleryDisplay from "./gallery_display";
 import {
+  apply_asset_global_rename,
+  format_rename_error,
+  prompt_attachment_rename,
+} from "./attachment_rename";
+import {
   GALLERY_LAYOUTS,
   asset_to_gallery_image,
   is_image_asset,
@@ -16,7 +21,7 @@ import {
 import "./gallery.css";
 
 // 图集节点视图：布局切换、折叠/展开、添加/移除图片与删除图集
-function GalleryNodeView({ node, updateAttributes, deleteNode }: NodeViewProps) {
+function GalleryNodeView({ editor, node, updateAttributes, deleteNode }: NodeViewProps) {
   const layout = normalize_gallery_layout(node.attrs.layout);
   const images = normalize_gallery_images(node.attrs.images);
   const collapsed = normalize_gallery_collapsed(node.attrs.collapsed);
@@ -60,6 +65,30 @@ function GalleryNodeView({ node, updateAttributes, deleteNode }: NodeViewProps) 
   // 移除指定索引的图片
   function handle_remove_image(index: number) {
     updateAttributes({ images: images.filter((_, current) => current !== index) });
+  }
+
+  // 重命名图集内图片附件（支持仅当前引用或全局所有引用）
+  async function handle_rename_image(index: number) {
+    const target = images[index];
+    if (!target)
+      return;
+    set_error(null);
+    const choice = prompt_attachment_rename(target.name || "未命名图片");
+    if (!choice)
+      return;
+    try {
+      if (choice.apply_all) {
+        await apply_asset_global_rename(editor, target.hash, choice.name);
+      } else {
+        updateAttributes({
+          images: images.map((image, current) =>
+            current === index ? { ...image, name: choice.name } : image,
+          ),
+        });
+      }
+    } catch (err) {
+      set_error(format_rename_error(err));
+    }
   }
 
   return (
@@ -118,7 +147,12 @@ function GalleryNodeView({ node, updateAttributes, deleteNode }: NodeViewProps) 
           图集已折叠 · 共 {images.length} 张图片
         </div>
       ) : (
-        <GalleryDisplay images={images} layout={layout} on_remove={handle_remove_image} />
+        <GalleryDisplay
+          images={images}
+          layout={layout}
+          on_remove={handle_remove_image}
+          on_rename={(index) => void handle_rename_image(index)}
+        />
       )}
     </NodeViewWrapper>
   );

@@ -84,6 +84,8 @@ export interface DocumentRecord {
   directory_id: string | null;
   title: string;
   content: ProseMirrorDoc;
+  // 特殊附件位图混排布局（文档 JSON 独立内部字段，用户不可见）
+  bitmap_layout?: unknown;
   sort_order: number;
   created_at: string;
   updated_at: string;
@@ -256,6 +258,25 @@ export interface AssetMeta {
   original_name: string;
   ext: string;
   created_at: string;
+}
+
+// 附件垃圾回收报告
+export interface AssetGcReport {
+  batch_id: string;
+  moved_count: number;
+  moved_bytes: number;
+  kept_count: number;
+  moved: AssetMeta[];
+}
+
+// 隔离区附件条目
+export interface AssetTrashEntry {
+  batch_id: string;
+  hash: string;
+  original_name: string;
+  size: number;
+  mime: string;
+  ext: string;
 }
 
 // 检索命中记录

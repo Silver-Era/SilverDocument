@@ -15,8 +15,20 @@ import {
   format_keybinding,
 } from "../../shared/utils/keybindings";
 import { is_tool_shortcut_word, split_shortcut_lines } from "../../shared/utils/shortcut_words";
-import type { Keybinding, ProseMirrorDoc, ShortcutWord } from "../../shared/ipc/types";
+import type { AssetMeta, Keybinding, ProseMirrorDoc, ShortcutWord } from "../../shared/ipc/types";
 import { normalize_editor_content } from "./content_normalize";
+import {
+  create_bitmap_id,
+  special_attachment_kind,
+  type BitmapDocumentLayout,
+} from "./bitmap_layout";
+import { add_special_assets_to_layout } from "./bitmap_ingest";
+import {
+  bind_bitmap_layout,
+  get_editor_bitmap_layout,
+  set_editor_bitmap_layout,
+  unbind_bitmap_layout,
+} from "./bitmap_layout_store";
 import {
   EDITOR_AUTO_SCROLL_LINE_EVENT,
   EDITOR_AUTO_SCROLL_LINE_STORAGE_KEY,
@@ -63,6 +75,10 @@ interface EncryptDialogState {
 interface RichTextEditorProps {
   initial_content: ProseMirrorDoc;
   on_change: (content: ProseMirrorDoc) => void;
+  // 文档级位图混排布局（仅文档启用；小记不启用）
+  initial_bitmap_layout?: unknown;
+  bitmap_layout_enabled?: boolean;
+  on_bitmap_layout_change?: (layout: BitmapDocumentLayout) => void;
 }
 
 interface ToolbarToolButtonProps {
@@ -129,10 +145,18 @@ const BLOCK_TOOLS = tools_by_ids(BLOCK_TOOL_IDS);
 const MORE_TOOLS = tools_by_ids(MORE_TOOL_IDS);
 
 // 富文本编辑器（TipTap / ProseMirror JSON）
-export default function RichTextEditor({ initial_content, on_change }: RichTextEditorProps) {
+export default function RichTextEditor({
+  initial_content,
+  on_change,
+  initial_bitmap_layout,
+  bitmap_layout_enabled = false,
+  on_bitmap_layout_change,
+}: RichTextEditorProps) {
   // 使用 ref 持有最新回调，避免编辑器重复创建
   const on_change_ref = useRef(on_change);
   on_change_ref.current = on_change;
+  const on_bitmap_layout_change_ref = useRef(on_bitmap_layout_change);
+  on_bitmap_layout_change_ref.current = on_bitmap_layout_change;
   // 快捷词列表引用，供编辑器扩展实时读取
   const shortcut_words_ref = useRef<ShortcutWord[]>([]);
   const [shortcut_words, set_shortcut_words] = useState<ShortcutWord[]>([]);
@@ -353,6 +377,16 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
     [],
   );
 
+  // 绑定编辑器位图布局（初始化读取文档独立布局字段并响应更新）
+  useEffect(() => {
+    if (!editor)
+      return;
+    bind_bitmap_layout(editor, initial_bitmap_layout, (layout) => {
+      on_bitmap_layout_change_ref.current?.(layout);
+    });
+    return () => unbind_bitmap_layout(editor);
+  }, [editor]);
+
   // 输入法活跃时的自动滚屏：光标到达第 N 行、光标后当前文本块为空白时向下滚动一行
   useEffect(() => {
     if (!editor)
@@ -434,7 +468,31 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
   if (!editor)
     return <div className="editor-loading">编辑器准备中…</div>;
 
-  // 选择本地文件并导入为附件节点
+  // 将图片/视频等特殊附件加入位图混排块（不存在则创建位图块）
+  async function insert_special_assets(special_assets: AssetMeta[]) {
+    if (!editor || special_assets.length === 0)
+      return;
+    // 复用文档内已有位图块，否则在光标位置创建新的位图块
+    let target_block_id = "";
+    editor.state.doc.descendants((node) => {
+      if (!target_block_id && node.type.name === "bitmapMixedBlock" && typeof node.attrs.block_id === "string")
+        target_block_id = node.attrs.block_id;
+      return !target_block_id;
+    });
+    if (!target_block_id) {
+      target_block_id = create_bitmap_id("block");
+      editor
+        .chain()
+        .focus()
+        .insertContent({ type: "bitmapMixedBlock", attrs: { block_id: target_block_id, text_blocks: [] } })
+        .run();
+    }
+    const current_layout = get_editor_bitmap_layout(editor);
+    const next_layout = await add_special_assets_to_layout(current_layout, target_block_id, special_assets);
+    set_editor_bitmap_layout(editor, next_layout, true);
+  }
+
+  // 选择本地文件并导入为附件节点（图片/视频进入位图混排，其余作为普通行内附件）
   async function handle_attach() {
     if (!editor || attaching)
       return;
@@ -452,18 +510,26 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
         return;
       set_attaching(true);
       const assets = await asset_import(paths);
-      // 插入附件节点（仅存哈希与显示属性，二进制由文档库附件目录托管）
-      const nodes = assets.map((asset) => ({
-        type: "attachment",
-        attrs: {
-          hash: asset.hash,
-          name: asset.original_name,
-          mime: asset.mime,
-          size: asset.size,
-          ext: asset.ext,
-        },
-      }));
-      editor.chain().focus().insertContent(nodes).run();
+      const special_assets = bitmap_layout_enabled
+        ? assets.filter((asset) => special_attachment_kind(asset.mime) !== null)
+        : [];
+      const regular_assets = assets.filter((asset) => !special_assets.includes(asset));
+      if (special_assets.length > 0)
+        await insert_special_assets(special_assets);
+      if (regular_assets.length > 0) {
+        // 插入普通附件节点（仅存哈希与显示属性，二进制由文档库附件目录托管）
+        const nodes = regular_assets.map((asset) => ({
+          type: "attachment",
+          attrs: {
+            hash: asset.hash,
+            name: asset.original_name,
+            mime: asset.mime,
+            size: asset.size,
+            ext: asset.ext,
+          },
+        }));
+        editor.chain().focus().insertContent(nodes).run();
+      }
     } catch (err) {
       set_attach_error(parse_app_error(err).message);
     } finally {

@@ -175,6 +175,9 @@ pub struct Document {
     pub directory_id: Option<String>,
     pub title: String,
     pub content: Value,
+    // 独立位图布局字段：保存特殊附件占用位图链表（旧文档缺失时按 None 兼容）
+    #[serde(default)]
+    pub bitmap_layout: Option<Value>,
     #[serde(default)]
     pub sort_order: i64,
     pub created_at: String,
@@ -204,6 +207,7 @@ impl Document {
             // 空标题保持为空，由界面以“未命名文档”占位符展示
             title: normalized_title,
             content: empty_document_content(),
+            bitmap_layout: None,
             sort_order,
             created_at: now.clone(),
             updated_at: now,

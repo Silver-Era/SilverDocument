@@ -22,6 +22,8 @@ interface GalleryDisplayProps {
   layout: GalleryLayout;
   // 传入时展示移除图片按钮（编辑态使用）
   on_remove?: (index: number) => void;
+  // 传入时展示重命名按钮（编辑态使用）
+  on_rename?: (index: number) => void;
 }
 
 // 滑动图集视口最小高度（px）
@@ -149,7 +151,7 @@ function GalleryLightbox({
 }
 
 // 图集展示组件：九宫格 / 列表 / 滑动，可复用于编辑器与阅读窗口
-export default function GalleryDisplay({ images, layout, on_remove }: GalleryDisplayProps) {
+export default function GalleryDisplay({ images, layout, on_remove, on_rename }: GalleryDisplayProps) {
   const [current, set_current] = useState(0);
   const [preview_index, set_preview_index] = useState<number | null>(null);
   // 各图片加载后的原始宽高（键为 哈希-索引）
@@ -364,6 +366,17 @@ export default function GalleryDisplay({ images, layout, on_remove }: GalleryDis
                   {format_size(image.size)} · {(image.mime || "image/*").replace(/^image\//, "")}
                 </span>
               </div>
+              {on_rename && (
+                <button
+                  type="button"
+                  className="gallery-rename gallery-remove-text"
+                  title="重命名图片附件"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => on_rename(index)}
+                >
+                  重命名
+                </button>
+              )}
               {on_remove && (
                 <button
                   type="button"
@@ -480,6 +493,17 @@ export default function GalleryDisplay({ images, layout, on_remove }: GalleryDis
             <span className="gallery-carousel-name" title={images[current]?.name}>
               {images[current]?.name || "未命名图片"}
             </span>
+            {on_rename && (
+              <button
+                type="button"
+                className="gallery-rename gallery-remove-text"
+                title="重命名当前图片附件"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => on_rename(current)}
+              >
+                重命名
+              </button>
+            )}
             {on_remove && (
               <button
                 type="button"

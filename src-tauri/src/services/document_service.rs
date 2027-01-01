@@ -1,5 +1,7 @@
 use crate::domain::model::Document;
-use crate::domain::validation::{normalize_optional_title, validate_document_content};
+use crate::domain::validation::{
+    normalize_optional_title, validate_bitmap_layout, validate_document_content,
+};
 use crate::infra::error::AppError;
 use crate::infra::time::now_iso8601;
 use crate::services::bookmark_service;
@@ -82,6 +84,17 @@ pub fn save_document(
     title: Option<String>,
     content: Value,
 ) -> Result<Document, AppError> {
+    save_document_with_layout(session, id, title, content, None)
+}
+
+// 保存文档标题、正文与可选独立位图布局字段
+pub fn save_document_with_layout(
+    session: &mut LibrarySession,
+    id: &str,
+    title: Option<String>,
+    content: Value,
+    bitmap_layout: Option<Value>,
+) -> Result<Document, AppError> {
     let book_id = find_document_book_id(session, id)?;
     let mut document = session.store.load_document(&book_id, id)?;
     // 标题允许为空，由界面以占位符展示
@@ -89,6 +102,11 @@ pub fn save_document(
         document.title = normalize_optional_title(&new_title, "文档标题")?;
     }
     validate_document_content(&content)?;
+    // 仅在传入位图布局时校验并覆盖，未传入时保留原有布局
+    if let Some(layout) = bitmap_layout {
+        validate_bitmap_layout(&layout)?;
+        document.bitmap_layout = Some(layout);
+    }
     document.content = content;
     document.updated_at = now_iso8601();
     session.store.save_document(&document)?;

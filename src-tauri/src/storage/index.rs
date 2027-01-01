@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-// 索引结构版本
-pub const INDEX_SCHEMA_VERSION: u32 = 5;
+// 索引结构版本（6：文档索引包含位图布局附件名称与哈希引用）
+pub const INDEX_SCHEMA_VERSION: u32 = 6;
 
 // 元数据键名
 const META_INDEX_SCHEMA_VERSION: &str = "index_schema_version";
@@ -912,7 +912,7 @@ fn upsert_document_in_tx(tx: &Transaction<'_>, document: &Document) -> Result<()
             document.book_id,
             document.directory_id,
             document.title,
-            extract_plain_text(&document.content),
+            extract_document_text(document),
             document.sort_order,
             stats.word_count as i64,
             stats.char_count as i64,
@@ -927,7 +927,13 @@ fn upsert_document_in_tx(tx: &Transaction<'_>, document: &Document) -> Result<()
         params![document.id],
     )
     .map_err(db_err)?;
-    for hash in extract_asset_hashes(&document.content) {
+    // 正文与独立位图布局中的合法哈希均写入附件引用索引
+    let mut hashes = BTreeSet::new();
+    collect_asset_hashes(&document.content, &mut hashes);
+    if let Some(layout) = &document.bitmap_layout {
+        collect_asset_hashes(layout, &mut hashes);
+    }
+    for hash in hashes {
         tx.execute(
             "INSERT OR IGNORE INTO document_assets (document_id, asset_hash) VALUES (?1, ?2)",
             params![document.id, hash],
@@ -990,10 +996,72 @@ fn extract_plain_text(content: &Value) -> String {
     parts.join(" ")
 }
 
+// 从文档正文与独立位图布局提取可检索文本（附加位图布局中的附件名称）
+fn extract_document_text(document: &Document) -> String {
+    let mut parts = Vec::new();
+    collect_plain_text(&document.content, &mut parts);
+    if let Some(layout) = &document.bitmap_layout {
+        collect_layout_asset_names(layout, &mut parts);
+    }
+    parts.join(" ")
+}
+
+// 递归收集位图布局中带合法哈希与名称字段的对象名称
+fn collect_layout_asset_names(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            let has_valid_hash = map
+                .get("hash")
+                .and_then(Value::as_str)
+                .map(|hash| validate_hash(hash).is_ok())
+                .unwrap_or(false);
+            if has_valid_hash {
+                if let Some(name) = map.get("name").and_then(Value::as_str) {
+                    if !name.is_empty() {
+                        out.push(name.to_string());
+                    }
+                }
+            }
+            for child in map.values() {
+                collect_layout_asset_names(child, out);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_layout_asset_names(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 // 递归收集文本节点与附件名称
 fn collect_plain_text(value: &Value, out: &mut Vec<String>) {
     match value {
         Value::Object(map) => {
+            // 位图混合块：额外收集文本块文本，并跳过 attrs 递归避免重复
+            if map.get("type").and_then(Value::as_str) == Some("bitmapMixedBlock") {
+                if let Some(blocks) = map
+                    .get("attrs")
+                    .and_then(Value::as_object)
+                    .and_then(|attrs| attrs.get("text_blocks"))
+                    .and_then(Value::as_array)
+                {
+                    for block in blocks {
+                        if let Some(text) = block.get("text").and_then(Value::as_str) {
+                            if !text.is_empty() {
+                                out.push(text.to_string());
+                            }
+                        }
+                    }
+                }
+                for (key, child) in map {
+                    if key != "attrs" {
+                        collect_plain_text(child, out);
+                    }
+                }
+                return;
+            }
             // 文本节点 content.text
             if let Some(text) = map.get("text").and_then(Value::as_str) {
                 if !text.is_empty() {
@@ -1079,13 +1147,6 @@ fn make_snippet(body: &str, keyword: &str) -> String {
         snippet.push('…');
     }
     snippet
-}
-
-// 从 ProseMirror 正文递归提取附件哈希
-fn extract_asset_hashes(content: &Value) -> Vec<String> {
-    let mut hashes = BTreeSet::new();
-    collect_asset_hashes(content, &mut hashes);
-    hashes.into_iter().collect()
 }
 
 // 递归遍历 JSON 查找 attrs.hash

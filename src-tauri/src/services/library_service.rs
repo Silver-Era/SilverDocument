@@ -86,6 +86,8 @@ impl LibrarySession {
         if !session.index.is_current_for(&session.library.id)? {
             session.index.rebuild_from_files(&session.store)?;
         }
+        // 打开文档库时自动回收未被引用的附件（移入隔离区，失败不阻断打开）
+        let _ = crate::services::asset_service::gc_collect_unreferenced_assets(&mut session);
         Ok(session)
     }
 

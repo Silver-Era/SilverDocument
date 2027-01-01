@@ -20,13 +20,14 @@ export function document_load(id: string): Promise<DocumentRecord> {
   return invoke<DocumentRecord>("document_load", { id });
 }
 
-// 保存文档标题与正文
+// 保存文档标题、正文与位图混排布局
 export function document_save(
   id: string,
   title: string | null,
   content: ProseMirrorDoc,
+  bitmap_layout?: unknown,
 ): Promise<DocumentRecord> {
-  return invoke<DocumentRecord>("document_save", { id, title, content });
+  return invoke<DocumentRecord>("document_save", { id, title, content, bitmap_layout });
 }
 
 // 移动文档到指定书籍/目录并按索引位置排序

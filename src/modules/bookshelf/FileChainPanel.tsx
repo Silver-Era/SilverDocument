@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { asset_import } from "../../shared/ipc/asset";
 import { parse_app_error } from "../../shared/ipc/error";
@@ -12,13 +12,132 @@ import {
   file_chain_scan,
 } from "../../shared/ipc/file_chain";
 import { document_load } from "../../shared/ipc/document";
-import type { AssetMeta, DocumentSummary, FileChain } from "../../shared/ipc/types";
+import type {
+  AssetMeta,
+  DirectoryRecord,
+  DocumentSummary,
+  FileChain,
+  FileChainItem,
+} from "../../shared/ipc/types";
 import { is_pure_text_asset, is_pure_text_path } from "../../shared/utils/file_chain";
 import { extract_headings, type DocumentHeading } from "../../shared/utils/headings";
+import { build_pruned_document_tree, type HierarchyNode } from "./hierarchy";
 import "./FileChainPanel.css";
+
+// 文件链链项及其在完整文件链中的全局索引
+interface ChainEntry {
+  item: FileChainItem;
+  index: number;
+}
+
+// 文件链文档目录树渲染属性
+interface ChainDocumentTreeProps {
+  nodes: HierarchyNode[];
+  entries_by_document: Map<string, ChainEntry[]>;
+  collapsed_dirs: Set<string>;
+  on_toggle_directory: (directory_id: string) => void;
+  on_open_item: (index: number) => void;
+  on_remove_item: (item_id: string, title: string) => void;
+  busy: boolean;
+  depth: number;
+}
+
+// 递归渲染文件链文档的原始目录层级树
+function ChainDocumentTree({
+  nodes,
+  entries_by_document,
+  collapsed_dirs,
+  on_toggle_directory,
+  on_open_item,
+  on_remove_item,
+  busy,
+  depth,
+}: ChainDocumentTreeProps) {
+  return (
+    <>
+      {nodes.map((node) => {
+        if (node.kind === "directory") {
+          const collapsed = collapsed_dirs.has(node.id);
+          return (
+            <div key={`directory-${node.id}`} className="chain-tree-node">
+              <div
+                className="chain-directory-row"
+                style={{ paddingLeft: 6 + depth * 14 }}
+              >
+                <button
+                  type="button"
+                  className="chain-dir-toggle"
+                  title={collapsed ? "展开目录" : "折叠目录"}
+                  aria-expanded={!collapsed}
+                  onClick={() => on_toggle_directory(node.id)}
+                >
+                  {collapsed ? "▸" : "▾"}
+                </button>
+                <span className="chain-dir-badge">目</span>
+                <span className="chain-dir-name">{node.name || "未命名目录"}</span>
+              </div>
+              {!collapsed && node.children.length > 0 && (
+                <div className="chain-tree-children">
+                  <ChainDocumentTree
+                    nodes={node.children}
+                    entries_by_document={entries_by_document}
+                    collapsed_dirs={collapsed_dirs}
+                    on_toggle_directory={on_toggle_directory}
+                    on_open_item={on_open_item}
+                    on_remove_item={on_remove_item}
+                    busy={busy}
+                    depth={depth + 1}
+                  />
+                </div>
+              )}
+            </div>
+          );
+        }
+        const entries = entries_by_document.get(node.id) ?? [];
+        const fallback_title = node.document.title || "未命名文档";
+        return entries.map(({ item, index }) => {
+          const title = item.title || fallback_title;
+          return (
+            <div
+              key={item.id}
+              className="chain-item chain-tree-item"
+              style={{ marginLeft: depth * 14 }}
+            >
+              <span className="chain-index">{index + 1}</span>
+              <button
+                type="button"
+                className="chain-item-main"
+                title="打开阅读/播放窗口"
+                onClick={() => on_open_item(index)}
+              >
+                <span className="chain-kind chain-kind-document">文</span>
+                <span className="chain-item-text">
+                  <span className="chain-title">{title}</span>
+                  {item.anchor && <span className="chain-anchor">#{item.anchor}</span>}
+                </span>
+              </button>
+              <div className="chain-item-actions">
+                <button
+                  type="button"
+                  className="chain-mini-button"
+                  title="移除链项"
+                  onClick={() => on_remove_item(item.id, title)}
+                  disabled={busy}
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+          );
+        });
+      })}
+    </>
+  );
+}
 
 interface FileChainPanelProps {
   book_id: string;
+  directories: DirectoryRecord[];
   documents: DocumentSummary[];
   chain: FileChain | null;
   // 文件链变化后的回调
@@ -30,6 +149,7 @@ interface FileChainPanelProps {
 // 书籍级文件链面板：有序链项管理、文档锚点与附件添加
 export default function FileChainPanel({
   book_id,
+  directories,
   documents,
   chain,
   on_chain_update,
@@ -50,6 +170,8 @@ export default function FileChainPanel({
   const [error, set_error] = useState<string | null>(null);
   // 自动扫描结果提示
   const [scan_hint, set_scan_hint] = useState<string | null>(null);
+  // 文档目录树中被折叠的目录 ID 集合（默认全部展开）
+  const [collapsed_dirs, set_collapsed_dirs] = useState<Set<string>>(() => new Set());
 
   // 切换书籍或文档列表变化时刷新书内附件与超文本文档候选
   useEffect(() => {
@@ -59,6 +181,7 @@ export default function FileChainPanel({
     set_anchor("");
     set_headings([]);
     set_selected_asset_hash("");
+    set_collapsed_dirs(new Set());
     let cancelled = false;
     // 仅保留非纯文本附件
     book_asset_list(book_id)
@@ -216,20 +339,31 @@ export default function FileChainPanel({
     }
   }
 
-  // 调整链项顺序（delta 为 -1 上移，1 下移）
-  async function handle_move(item_id: string, index: number, delta: number) {
-    const target = index + delta;
-    if (target < 0 || !chain || target >= chain.items.length)
+  // 调整链项顺序（target_index 为完整文件链中的目标位置）
+  async function handle_move(item_id: string, target_index: number) {
+    if (!chain || target_index < 0 || target_index >= chain.items.length)
       return;
     set_busy(true);
     set_error(null);
     try {
-      on_chain_update(await file_chain_move_item(book_id, item_id, target));
+      on_chain_update(await file_chain_move_item(book_id, item_id, target_index));
     } catch (err) {
       set_error(parse_app_error(err).message);
     } finally {
       set_busy(false);
     }
+  }
+
+  // 切换目录展开/折叠状态（仅记录被折叠的目录，默认全部展开）
+  function toggle_directory(directory_id: string) {
+    set_collapsed_dirs((previous) => {
+      const next = new Set(previous);
+      if (next.has(directory_id))
+        next.delete(directory_id);
+      else
+        next.add(directory_id);
+      return next;
+    });
   }
 
   // 移除链项
@@ -248,6 +382,51 @@ export default function FileChainPanel({
   }
 
   const items = chain?.items ?? [];
+
+  // 按原始目录结构整理文件链文档项，并将附件与失效项独立分组
+  const layout = useMemo(() => {
+    const document_entries: ChainEntry[] = [];
+    const attachment_entries: ChainEntry[] = [];
+    const other_entries: ChainEntry[] = [];
+    items.forEach((item, index) => {
+      const entry: ChainEntry = { item, index };
+      if (item.kind === "attachment")
+        attachment_entries.push(entry);
+      else if (item.kind === "document")
+        document_entries.push(entry);
+      else
+        other_entries.push(entry);
+    });
+    const entries_by_document = new Map<string, ChainEntry[]>();
+    const target_ids = new Set<string>();
+    for (const entry of document_entries) {
+      const document_id = entry.item.document_id;
+      // 缺少文档引用的链项归入“其他”分组兜底展示
+      if (!document_id) {
+        other_entries.push(entry);
+        continue;
+      }
+      target_ids.add(document_id);
+      const existing = entries_by_document.get(document_id);
+      if (existing)
+        existing.push(entry);
+      else
+        entries_by_document.set(document_id, [entry]);
+    }
+    const { nodes, missing_document_ids } = build_pruned_document_tree(
+      directories,
+      documents,
+      target_ids,
+    );
+    // 找不到原文的文档链项归入“其他”分组兜底展示
+    for (const document_id of missing_document_ids) {
+      for (const entry of entries_by_document.get(document_id) ?? [])
+        other_entries.push(entry);
+      entries_by_document.delete(document_id);
+    }
+    other_entries.sort((left, right) => left.index - right.index);
+    return { nodes, entries_by_document, attachment_entries, other_entries };
+  }, [directories, documents, items]);
 
   return (
     <div className="chain-panel">
@@ -279,54 +458,127 @@ export default function FileChainPanel({
             文件链为空，仅收录超文本内容（纯文本文件不收录）。可自动扫描或手动添加，点击链项即可在阅读/播放窗口中打开。
           </p>
         ) : (
-          items.map((item, index) => (
-            <div key={item.id} className="chain-item">
-              <span className="chain-index">{index + 1}</span>
-              <button
-                type="button"
-                className="chain-item-main"
-                title="打开阅读/播放窗口"
-                onClick={() => on_open_item(index)}
-              >
-                <span className={`chain-kind chain-kind-${item.kind}`}>
-                  {item.kind === "document" ? "文" : "附"}
-                </span>
-                <span className="chain-item-text">
-                  <span className="chain-title">{item.title || "未命名文档"}</span>
-                  {item.anchor && <span className="chain-anchor">#{item.anchor}</span>}
-                </span>
-              </button>
-              <div className="chain-item-actions">
-                <button
-                  type="button"
-                  className="chain-mini-button"
-                  title="上移"
-                  onClick={() => void handle_move(item.id, index, -1)}
-                  disabled={busy || index === 0}
-                >
-                  ↑
-                </button>
-                <button
-                  type="button"
-                  className="chain-mini-button"
-                  title="下移"
-                  onClick={() => void handle_move(item.id, index, 1)}
-                  disabled={busy || index === items.length - 1}
-                >
-                  ↓
-                </button>
-                <button
-                  type="button"
-                  className="chain-mini-button"
-                  title="移除链项"
-                  onClick={() => void handle_remove(item.id, item.title)}
-                  disabled={busy}
-                >
-                  ×
-                </button>
+          <>
+            {layout.nodes.length > 0 && (
+              <div className="chain-tree">
+                <ChainDocumentTree
+                  nodes={layout.nodes}
+                  entries_by_document={layout.entries_by_document}
+                  collapsed_dirs={collapsed_dirs}
+                  on_toggle_directory={toggle_directory}
+                  on_open_item={on_open_item}
+                  on_remove_item={(item_id, title) => void handle_remove(item_id, title)}
+                  busy={busy}
+                  depth={0}
+                />
               </div>
-            </div>
-          ))
+            )}
+            {layout.attachment_entries.length > 0 && (
+              <div className="chain-group">
+                <strong className="chain-group-title">
+                  独立附件（{layout.attachment_entries.length}）
+                </strong>
+                {layout.attachment_entries.map((entry, position) => {
+                  const previous = layout.attachment_entries[position - 1];
+                  const next = layout.attachment_entries[position + 1];
+                  const display_title =
+                    entry.item.title || entry.item.asset_name || "未命名附件";
+                  return (
+                    <div key={entry.item.id} className="chain-item">
+                      <span className="chain-index">{entry.index + 1}</span>
+                      <button
+                        type="button"
+                        className="chain-item-main"
+                        title="打开阅读/播放窗口"
+                        onClick={() => on_open_item(entry.index)}
+                      >
+                        <span className="chain-kind chain-kind-attachment">附</span>
+                        <span className="chain-item-text">
+                          <span className="chain-title">{display_title}</span>
+                        </span>
+                      </button>
+                      <div className="chain-item-actions">
+                        <button
+                          type="button"
+                          className="chain-mini-button"
+                          title="上移"
+                          onClick={() => previous && void handle_move(entry.item.id, previous.index)}
+                          disabled={busy || !previous}
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          className="chain-mini-button"
+                          title="下移"
+                          onClick={() => next && void handle_move(entry.item.id, next.index)}
+                          disabled={busy || !next}
+                        >
+                          ↓
+                        </button>
+                        <button
+                          type="button"
+                          className="chain-mini-button"
+                          title="移除链项"
+                          onClick={() => void handle_remove(entry.item.id, display_title)}
+                          disabled={busy}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {layout.other_entries.length > 0 && (
+              <div className="chain-group">
+                <strong className="chain-group-title">
+                  其他（{layout.other_entries.length}）
+                </strong>
+                {layout.other_entries.map((entry) => {
+                  const is_document = entry.item.kind === "document";
+                  const display_title = is_document
+                    ? entry.item.title || "未命名文档"
+                    : entry.item.title || entry.item.asset_name || "未命名附件";
+                  return (
+                    <div key={entry.item.id} className="chain-item">
+                      <span className="chain-index">{entry.index + 1}</span>
+                      <button
+                        type="button"
+                        className="chain-item-main"
+                        title="打开阅读/播放窗口"
+                        onClick={() => on_open_item(entry.index)}
+                      >
+                        <span
+                          className={`chain-kind ${is_document ? "chain-kind-document" : "chain-kind-attachment"}`}
+                        >
+                          {is_document ? "文" : "附"}
+                        </span>
+                        <span className="chain-item-text">
+                          <span className="chain-title">{display_title}</span>
+                          {entry.item.anchor && (
+                            <span className="chain-anchor">#{entry.item.anchor}</span>
+                          )}
+                        </span>
+                      </button>
+                      <div className="chain-item-actions">
+                        <button
+                          type="button"
+                          className="chain-mini-button"
+                          title="移除链项"
+                          onClick={() => void handle_remove(entry.item.id, display_title)}
+                          disabled={busy}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
       </div>
 

@@ -609,9 +609,22 @@ pub fn dispatch(
         ),
         ("PUT" | "PATCH", ["documents", id]) => match body_object(body) {
             Ok(map) => match (optional_str(&map, "title"), map.get("content")) {
-                (Ok(title), Some(content)) => service_result(state.with_session(|session| {
-                    document_service::save_document(session, id, title, content.clone())
-                })),
+                (Ok(title), Some(content)) => {
+                    // 可选位图布局字段：缺省或 null 表示不修改
+                    let bitmap_layout = map
+                        .get("bitmap_layout")
+                        .filter(|value| !value.is_null())
+                        .cloned();
+                    service_result(state.with_session(|session| {
+                        document_service::save_document_with_layout(
+                            session,
+                            id,
+                            title,
+                            content.clone(),
+                            bitmap_layout,
+                        )
+                    }))
+                }
                 (Err(err), _) => err,
                 (_, None) => ApiResponse::bad_request("缺少字段：content"),
             },
@@ -818,6 +831,38 @@ pub fn dispatch(
             },
             Err(err) => err,
         },
+        ("POST", ["assets", "rename"]) => match body_object(body) {
+            Ok(map) => match (required_str(&map, "hash"), required_str(&map, "new_name")) {
+                (Ok(hash), Ok(new_name)) => service_result(state.with_session(|session| {
+                    asset_service::rename_asset(session, &hash, &new_name)
+                })),
+                (Err(err), _) | (_, Err(err)) => err,
+            },
+            Err(err) => err,
+        },
+        ("POST", ["assets", "gc"]) => service_result(
+            state.with_session(asset_service::gc_collect_unreferenced_assets),
+        ),
+        ("GET", ["assets", "trash"]) => service_result(
+            state.with_session(|session| asset_service::list_trashed_assets(session)),
+        ),
+        ("POST", ["assets", "trash", "restore"]) => match body_object(body) {
+            Ok(map) => match (
+                required_str(&map, "batch_id"),
+                required_str(&map, "hash"),
+            ) {
+                (Ok(batch_id), Ok(hash)) => service_result(state.with_session(|session| {
+                    asset_service::restore_trashed_asset(session, &batch_id, &hash)
+                })),
+                (Err(err), _) | (_, Err(err)) => err,
+            },
+            Err(err) => err,
+        },
+        ("DELETE", ["assets", "trash"]) => service_result(
+            state
+                .with_session(|session| asset_service::clear_trash(session))
+                .map(|count| json!({ "removed": count })),
+        ),
         ("GET", ["assets", hash]) => service_result(
             state.with_session(|session| asset_service::asset_info(session, hash)),
         ),

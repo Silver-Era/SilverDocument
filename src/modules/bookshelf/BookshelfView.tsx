@@ -23,7 +23,7 @@ import {
 } from "../../shared/ipc/document";
 import { bookmark_list } from "../../shared/ipc/bookmark";
 import { parse_app_error } from "../../shared/ipc/error";
-import { file_chain_get } from "../../shared/ipc/file_chain";
+import { file_chain_get, file_chain_scan } from "../../shared/ipc/file_chain";
 import { stats_book } from "../../shared/ipc/stats";
 import type {
   Book,
@@ -39,6 +39,11 @@ import { format_time } from "../../shared/utils/format";
 import { format_count } from "../../shared/utils/stats";
 import { build_asset_url } from "../../shared/utils/asset";
 import DocumentEditor from "../editor/DocumentEditor";
+import {
+  FILE_CHAIN_AUTO_REBUILD_EVENT,
+  load_file_chain_auto_rebuild,
+  normalize_file_chain_auto_rebuild,
+} from "../settings/file_chain_preferences";
 import { book_cover_hash } from "./BookCover";
 import BookHomePage from "./BookHomePage";
 import BookmarkPanel from "./BookmarkPanel";
@@ -341,6 +346,10 @@ export default function BookshelfView({
   const [bookmarks, set_bookmarks] = useState<Bookmark[]>([]);
   // 当前书籍的文件链
   const [file_chain, set_file_chain] = useState<FileChain | null>(null);
+  // 文件链自动重建偏好（开启后进入文件链页签时自动重建文档链项）
+  const [file_chain_auto_rebuild, set_file_chain_auto_rebuild] = useState<boolean>(() =>
+    load_file_chain_auto_rebuild(),
+  );
   // 当前书籍的字数统计
   const [book_stats, set_book_stats] = useState<BookStats | null>(null);
   const [stats_version, set_stats_version] = useState(0);
@@ -388,6 +397,8 @@ export default function BookshelfView({
   // 当前选中书籍 ID 引用，用于异步回调判断是否仍为当前书籍
   const selected_book_id_ref = useRef<string | null>(null);
   selected_book_id_ref.current = selected_book_id;
+  // 本次进入文件链页签后已完成自动重建的书籍 ID（避免重复触发）
+  const auto_rebuilt_book_ref = useRef<string | null>(null);
 
   // 构建目录与文档混合树
   const tree = useMemo(() => build_book_tree(directories, documents), [directories, documents]);
@@ -710,6 +721,47 @@ export default function BookshelfView({
       cancelled = true;
     };
   }, [selected_book_id, book_primary_ready]);
+
+  // 监听文件链自动重建偏好变更，实时同步开关状态
+  useEffect(() => {
+    function handle_change(event: Event) {
+      const detail = (event as CustomEvent).detail;
+      set_file_chain_auto_rebuild(normalize_file_chain_auto_rebuild(detail));
+    }
+    window.addEventListener(FILE_CHAIN_AUTO_REBUILD_EVENT, handle_change);
+    return () => window.removeEventListener(FILE_CHAIN_AUTO_REBUILD_EVENT, handle_change);
+  }, []);
+
+  // 文件链自动重建：开启偏好并进入文件链页签时按目录树顺序重建一次文档链项
+  useEffect(() => {
+    // 离开文件链页签或未选中书籍时清空记录，便于再次进入时按需执行
+    if (left_panel_tab !== "chain" || !selected_book_id) {
+      auto_rebuilt_book_ref.current = null;
+      return;
+    }
+    if (!file_chain_auto_rebuild) {
+      auto_rebuilt_book_ref.current = null;
+      return;
+    }
+    const book_id = selected_book_id;
+    // 等待当前书籍文件链加载完成，避免与初始加载请求竞态覆盖重建结果
+    if (!file_chain || file_chain.book_id !== book_id)
+      return;
+    // 同一书籍在本次进入文件链页签期间仅自动重建一次
+    if (auto_rebuilt_book_ref.current === book_id)
+      return;
+    auto_rebuilt_book_ref.current = book_id;
+    file_chain_scan(book_id, "rebuild")
+      .then((updated) => {
+        update_secondary_cache(book_id, { file_chain: updated });
+        if (selected_book_id_ref.current === book_id)
+          set_file_chain(updated);
+      })
+      .catch((err) => {
+        // 自动重建失败不阻塞界面，也不影响手动重建能力
+        console.warn("文件链自动重建失败", err);
+      });
+  }, [left_panel_tab, selected_book_id, file_chain_auto_rebuild, file_chain]);
 
   // 选中目录变化时同步编辑草稿
   useEffect(() => {
@@ -1558,6 +1610,7 @@ export default function BookshelfView({
                     <BookmarkPanel
                       book_id={selected_book.id}
                       bookmarks={bookmarks}
+                      directories={directories}
                       documents={documents}
                       on_open_document={handle_open_document_from_bookmark}
                       on_refresh={refresh_bookmarks}
@@ -1565,6 +1618,7 @@ export default function BookshelfView({
                   ) : left_panel_tab === "chain" ? (
                     <FileChainPanel
                       book_id={selected_book.id}
+                      directories={directories}
                       documents={documents}
                       chain={file_chain}
                       on_chain_update={handle_chain_update}
@@ -1748,8 +1802,15 @@ export default function BookshelfView({
                           key={loaded_document.id}
                           initial_title={loaded_document.title}
                           initial_content={loaded_document.content}
-                          on_persist={async (title, content) => {
-                            const updated = await document_save(loaded_document.id, title, content);
+                          initial_bitmap_layout={loaded_document.bitmap_layout}
+                          bitmap_layout_enabled={true}
+                          on_persist={async (title, content, bitmap_layout) => {
+                            const updated = await document_save(
+                              loaded_document.id,
+                              title,
+                              content,
+                              bitmap_layout,
+                            );
                             set_documents((previous) =>
                               previous.map((item) =>
                                 item.id === updated.id
