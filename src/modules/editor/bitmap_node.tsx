@@ -39,16 +39,13 @@ import "./bitmap_node.css";
 
 // 拖拽附件占位的会话状态
 interface PlacementDragSession {
-  pointer_id: number;
   uid: string;
   mode: "move" | "resize";
   start_client_x: number;
   start_client_y: number;
-  start_row: number;
-  start_col: number;
-  start_rows: number;
-  start_cols: number;
+  original: BitmapAttachmentPlacement;
   latest: BitmapAttachmentPlacement | null;
+  cleanup: () => void;
 }
 
 // 计算文字块在其起始行可用的列宽（避免进入附件占用区域）
@@ -72,7 +69,7 @@ function text_block_column_width(
   return Math.max(cell_width * 4, (columns - start_col) * cell_width);
 }
 
-// 原生可编辑文字块：无边框无标记，直接吸附在光标指定的起始行与缩进列
+// 无边框文字块：使用非受控原生 textarea，保证光标、选区与输入法稳定可用
 function BitmapEditableTextBlock({
   block,
   left_px,
@@ -94,21 +91,32 @@ function BitmapEditableTextBlock({
   on_blur: (block_id: string, text: string) => void;
   on_height: (block_id: string, height: number) => void;
 }) {
-  const element_ref = useRef<HTMLDivElement | null>(null);
+  const element_ref = useRef<HTMLTextAreaElement | null>(null);
   const focused_ref = useRef(false);
   const composing_ref = useRef(false);
   const timer_ref = useRef<number | null>(null);
-  const latest_ref = useRef(block.text);
 
-  // 外部文本变化（非聚焦态）同步到 DOM
+  // 根据内容自动调整高度（无滚动条、无边框，视觉与正文一致）
+  const adjust_height = useCallback(() => {
+    const element = element_ref.current;
+    if (!element)
+      return;
+    element.style.height = "auto";
+    const next_height = Math.max(row_height, element.scrollHeight);
+    element.style.height = `${next_height}px`;
+    on_height(block.id, next_height);
+  }, [block.id, row_height, on_height]);
+
+  // 外部文本变化（非聚焦与非法组合输入期间）同步到原生 textarea
   useEffect(() => {
     const element = element_ref.current;
     if (!element || focused_ref.current || composing_ref.current)
       return;
-    if (element.innerText !== block.text)
-      element.innerText = block.text;
-    latest_ref.current = block.text;
-  }, [block.text]);
+    if (element.value !== block.text) {
+      element.value = block.text;
+      adjust_height();
+    }
+  }, [block.text, adjust_height]);
 
   // 新建文字块后自动聚焦并把光标放到末尾
   useEffect(() => {
@@ -119,43 +127,37 @@ function BitmapEditableTextBlock({
       return;
     const timer = window.setTimeout(() => {
       element.focus();
-      const selection = window.getSelection();
-      const range = document.createRange();
-      range.selectNodeContents(element);
-      range.collapse(false);
-      selection?.removeAllRanges();
-      selection?.addRange(range);
+      const end = element.value.length;
+      element.setSelectionRange(end, end);
+      adjust_height();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [auto_focus]);
+  }, [auto_focus, adjust_height]);
 
-  // 监听文字块高度变化（驱动位图块高度自适应增长）
+  useEffect(() => {
+    adjust_height();
+  }, [width_px, adjust_height]);
+
+  // 清理防抖计时器与尺寸观察
   useEffect(() => {
     const element = element_ref.current;
-    if (!element)
-      return;
-    const report = () => on_height(block.id, element.offsetHeight);
-    report();
-    if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", report);
-      return () => window.removeEventListener("resize", report);
+    const report = () => adjust_height();
+    window.addEventListener("resize", report);
+    let observer: ResizeObserver | null = null;
+    if (element && typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(report);
+      observer.observe(element);
     }
-    const observer = new ResizeObserver(report);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [block.id, on_height]);
-
-  // 清理防抖计时器
-  useEffect(() => {
     return () => {
       if (timer_ref.current !== null)
         window.clearTimeout(timer_ref.current);
+      window.removeEventListener("resize", report);
+      observer?.disconnect();
     };
-  }, []);
+  }, [adjust_height]);
 
   // 暂存并延迟提交内容，避免输入法组合期间触发重新渲染
   function schedule_commit(value: string) {
-    latest_ref.current = value;
     if (timer_ref.current !== null)
       window.clearTimeout(timer_ref.current);
     timer_ref.current = window.setTimeout(() => {
@@ -165,29 +167,32 @@ function BitmapEditableTextBlock({
   }
 
   return (
-    <div
+    <textarea
       ref={element_ref}
       className="bitmap-text-block"
       data-bitmap-text-block={block.id}
-      contentEditable
-      suppressContentEditableWarning
+      rows={1}
       spellCheck={false}
+      wrap="soft"
       style={{
         left: `${left_px}px`,
         top: `${top_px}px`,
         width: `${width_px}px`,
         minHeight: `${row_height}px`,
+        height: `${row_height}px`,
         lineHeight: `${row_height}px`,
         fontSize: "15px",
       }}
       onPointerDown={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()}
       onFocus={() => {
         focused_ref.current = true;
       }}
-      onInput={() => {
+      onInput={(event) => {
+        adjust_height();
         if (composing_ref.current)
           return;
-        schedule_commit(element_ref.current?.innerText ?? "");
+        schedule_commit(event.currentTarget.value);
       }}
       onCompositionStart={() => {
         composing_ref.current = true;
@@ -196,17 +201,18 @@ function BitmapEditableTextBlock({
           timer_ref.current = null;
         }
       }}
-      onCompositionEnd={() => {
+      onCompositionEnd={(event) => {
         composing_ref.current = false;
-        schedule_commit(element_ref.current?.innerText ?? "");
+        adjust_height();
+        schedule_commit(event.currentTarget.value);
       }}
-      onBlur={() => {
+      onBlur={(event) => {
         focused_ref.current = false;
         if (timer_ref.current !== null) {
           window.clearTimeout(timer_ref.current);
           timer_ref.current = null;
         }
-        on_blur(block.id, element_ref.current?.innerText ?? "");
+        on_blur(block.id, event.currentTarget.value);
       }}
     />
   );
@@ -391,7 +397,7 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
     );
   }, []);
 
-  // 开始拖拽附件（移动或缩放）
+  // 开始拖拽附件：使用 window 级指针监听，避免节点视图重渲染导致事件丢失
   function start_placement_drag(
     event: ReactPointerEvent<HTMLElement>,
     placement: BitmapAttachmentPlacement,
@@ -399,78 +405,66 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
   ) {
     event.preventDefault();
     event.stopPropagation();
-    const handle = event.currentTarget;
-    try {
-      handle.setPointerCapture(event.pointerId);
-    } catch {
-      // 指针捕获失败时依赖冒泡事件
-    }
-    drag_session_ref.current = {
-      pointer_id: event.pointerId,
+    if (drag_session_ref.current)
+      drag_session_ref.current.cleanup();
+    const drag_scale = scale;
+    const session: PlacementDragSession = {
       uid: placement.uid,
       mode,
       start_client_x: event.clientX,
       start_client_y: event.clientY,
-      start_row: placement.row,
-      start_col: placement.col,
-      start_rows: placement.rows,
-      start_cols: placement.cols,
+      original: placement,
       latest: null,
+      cleanup: () => {},
     };
+    const handle_pointer_move = (move_event: PointerEvent) => {
+      move_event.preventDefault();
+      const dx = (move_event.clientX - session.start_client_x) / drag_scale;
+      const dy = (move_event.clientY - session.start_client_y) / drag_scale;
+      let next: BitmapAttachmentPlacement;
+      if (mode === "move") {
+        next = snap_placement(
+          placement,
+          (placement.col * cell_width) + dx,
+          (placement.row * row_height) + dy,
+          placement.width_px,
+          placement.height_px,
+        );
+      } else {
+        next = snap_placement(
+          placement,
+          placement.col * cell_width,
+          placement.row * row_height,
+          Math.max(cell_width * 4, placement.width_px + dx),
+          Math.max(row_height, placement.height_px + dy),
+        );
+      }
+      session.latest = next;
+      set_preview_placement(next);
+    };
+    const handle_pointer_up = (up_event: PointerEvent) => {
+      if (up_event.type === "pointercancel")
+        session.latest = null;
+      const latest = session.latest;
+      session.cleanup();
+      drag_session_ref.current = null;
+      set_preview_placement(null);
+      if (!latest)
+        return;
+      const current_layout = get_editor_bitmap_layout(editor);
+      commit_layout(update_special_attachment(current_layout, session.uid, latest));
+    };
+    const cleanup = () => {
+      window.removeEventListener("pointermove", handle_pointer_move);
+      window.removeEventListener("pointerup", handle_pointer_up);
+      window.removeEventListener("pointercancel", handle_pointer_up);
+    };
+    session.cleanup = cleanup;
+    drag_session_ref.current = session;
+    window.addEventListener("pointermove", handle_pointer_move, { passive: false });
+    window.addEventListener("pointerup", handle_pointer_up);
+    window.addEventListener("pointercancel", handle_pointer_up);
     set_preview_placement(placement);
-  }
-
-  // 拖拽附件中
-  function move_placement_drag(event: ReactPointerEvent<HTMLElement>) {
-    const session = drag_session_ref.current;
-    if (!session || session.pointer_id !== event.pointerId)
-      return;
-    event.preventDefault();
-    event.stopPropagation();
-    const base = placements.find((item) => item.uid === session.uid);
-    if (!base)
-      return;
-    const dx = (event.clientX - session.start_client_x) / scale;
-    const dy = (event.clientY - session.start_client_y) / scale;
-    let next: BitmapAttachmentPlacement;
-    if (session.mode === "move") {
-      next = snap_placement(
-        base,
-        (session.start_col * cell_width) + dx,
-        (session.start_row * row_height) + dy,
-        base.cols * cell_width,
-        base.rows * row_height,
-      );
-    } else {
-      next = snap_placement(
-        base,
-        session.start_col * cell_width,
-        session.start_row * row_height,
-        Math.max(cell_width * 4, session.start_cols * cell_width + dx),
-        Math.max(row_height, session.start_rows * row_height + dy),
-      );
-    }
-    session.latest = next;
-    set_preview_placement(next);
-  }
-
-  // 结束拖拽附件并提交合并
-  function finish_placement_drag(event: ReactPointerEvent<HTMLElement>) {
-    const session = drag_session_ref.current;
-    if (!session || session.pointer_id !== event.pointerId)
-      return;
-    drag_session_ref.current = null;
-    try {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    } catch {
-      // 忽略已释放的捕获
-    }
-    const latest = session.latest;
-    set_preview_placement(null);
-    if (!latest)
-      return;
-    const current_layout = get_editor_bitmap_layout(editor);
-    commit_layout(update_special_attachment(current_layout, session.uid, latest));
   }
 
   // 移除特殊附件位图占位
@@ -622,16 +616,19 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
                     width: `${placement.width_px}px`,
                     height: `${placement.height_px}px`,
                   }}
-                  onPointerDown={(event) => event.stopPropagation()}
+                  onPointerDown={(event) => {
+                    event.stopPropagation();
+                    const target = event.target as HTMLElement;
+                    if (target.closest("button, input, textarea, select, a, video, .video-player, .bitmap-attachment-resize, .bitmap-attachment-sizebar"))
+                      return;
+                    start_placement_drag(event, placement, "move");
+                  }}
                 >
                   <div
                     className="bitmap-attachment-head"
                     data-bitmap-drag-handle="true"
                     title="按住拖拽附件（占用位图任意位置）"
                     onPointerDown={(event) => start_placement_drag(event, placement, "move")}
-                    onPointerMove={move_placement_drag}
-                    onPointerUp={finish_placement_drag}
-                    onPointerCancel={finish_placement_drag}
                   >
                     <span className="bitmap-attachment-grip">⋮⋮</span>
                     <span className="bitmap-attachment-name" title={placement.name}>
@@ -767,9 +764,6 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
                     title="按住拖拽调整附件占用尺寸"
                     data-bitmap-resize-handle="true"
                     onPointerDown={(event) => start_placement_drag(event, placement, "resize")}
-                    onPointerMove={move_placement_drag}
-                    onPointerUp={finish_placement_drag}
-                    onPointerCancel={finish_placement_drag}
                   />
                 </div>
               );
