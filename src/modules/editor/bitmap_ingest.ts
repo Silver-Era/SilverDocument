@@ -3,6 +3,7 @@ import { build_asset_url } from "../../shared/utils/asset";
 import {
   BITMAP_CELL_WIDTH,
   BITMAP_ROW_HEIGHT,
+  bitmap_placement_rows,
   create_special_placement,
   find_free_bitmap_placement,
   insert_special_attachment,
@@ -101,7 +102,7 @@ export async function add_special_assets_to_layout(
     const dimensions = await measure_media(url, kind);
     const size = initial_media_size(kind, dimensions);
     const cols = Math.max(1, Math.min(columns, Math.ceil(size.width / cell_width)));
-    const rows = Math.max(1, Math.ceil(size.height / row_height));
+    const rows = bitmap_placement_rows(size.height, row_height);
     const free = find_free_bitmap_placement(next_layout, block_id, cols, rows);
     const placement = create_special_placement({
       hash: asset.hash,

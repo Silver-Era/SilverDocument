@@ -6,6 +6,18 @@ export const BITMAP_DEFAULT_COLUMNS = 160;
 export const BITMAP_CELL_WIDTH = 4;
 // 位图行高（像素，与正文行高一致）
 export const BITMAP_ROW_HEIGHT = 27;
+// 特殊附件信息框高度（计入展示框总尺寸与位图占位，需与样式保持一致）
+export const BITMAP_ATTACHMENT_INFO_HEIGHT = 50;
+
+// 特殊附件卡片展示框总高度（媒体高度 + 信息框高度）
+export function bitmap_card_height(height_px: number): number {
+  return Math.max(1, height_px) + BITMAP_ATTACHMENT_INFO_HEIGHT;
+}
+
+// 按媒体高度计算包含信息框后的位图占用行数
+export function bitmap_placement_rows(height_px: number, row_height = BITMAP_ROW_HEIGHT): number {
+  return Math.max(1, Math.ceil(bitmap_card_height(height_px) / Math.max(1, row_height)));
+}
 
 // 特殊附件类型
 export type SpecialAttachmentKind = "image" | "video";
@@ -150,7 +162,7 @@ function normalize_placement(raw: unknown): BitmapAttachmentPlacement | null {
   const scale_percent = Number.isFinite(Number(record.scale_percent)) && Number(record.scale_percent) > 0
     ? Math.round(Number(record.scale_percent) * 100) / 100
     : Math.round((width_px / base_width_px) * 10000) / 100;
-  const rows = Math.max(1, to_non_negative_int(record.rows, Math.ceil(height_px / BITMAP_ROW_HEIGHT)));
+  const rows = Math.max(1, to_non_negative_int(record.rows, bitmap_placement_rows(height_px)));
   const cols = Math.max(1, to_non_negative_int(record.cols, Math.ceil(width_px / BITMAP_CELL_WIDTH)));
   return {
     uid: typeof record.uid === "string" && record.uid
@@ -477,7 +489,7 @@ export function create_special_placement(input: {
   const width_px = Math.max(16, input.width_px);
   const height_px = Math.max(16, input.height_px);
   const cols = Math.max(1, Math.min(columns, Math.ceil(width_px / BITMAP_CELL_WIDTH)));
-  const rows = Math.max(1, Math.ceil(height_px / BITMAP_ROW_HEIGHT));
+  const rows = bitmap_placement_rows(height_px);
   return normalize_placement_grid(
     {
       uid: input.uid || create_bitmap_id("att"),
@@ -653,6 +665,18 @@ export function remove_special_attachment(
   return rebuild_layout_from_entries(normalized, entries);
 }
 
+// 清空指定位图块的全部特殊附件（旧占用行、空节点与拖拽限制自动回收）
+export function clear_block_special_attachments(
+  layout: BitmapDocumentLayout,
+  block_id: string,
+): BitmapDocumentLayout {
+  const normalized = normalize_bitmap_layout(layout);
+  const entries = layout_placement_entries(normalized).filter(
+    (entry) => entry.block_id !== block_id,
+  );
+  return rebuild_layout_from_entries(normalized, entries);
+}
+
 // 更新指定附件的占位（拖拽/缩放后重新推导特殊行并仅合并重叠位图）
 export function update_special_attachment(
   layout: BitmapDocumentLayout,
@@ -739,13 +763,15 @@ export function clamp_placement_resize_to_limit(
     return next;
   const max_cols = Math.max(1, limit.max_col - limit.min_col + 1);
   const max_rows = Math.max(1, limit.max_row - limit.min_row + 1);
+  const row_height = layout.row_height || BITMAP_ROW_HEIGHT;
   if (next.cols > max_cols || next.rows > max_rows) {
     const width_limit = max_cols * (layout.cell_width || BITMAP_CELL_WIDTH);
-    const height_limit = max_rows * (layout.row_height || BITMAP_ROW_HEIGHT);
+    // 限制框高度包含信息框，媒体可用高度需先扣除信息框高度
+    const max_media_height = Math.max(1, max_rows * row_height - BITMAP_ATTACHMENT_INFO_HEIGHT);
     const ratio = Math.min(
       1,
       width_limit / Math.max(1, next.width_px),
-      height_limit / Math.max(1, next.height_px),
+      max_media_height / Math.max(1, next.height_px),
     );
     const width_px = Math.max(1, next.width_px * ratio);
     const height_px = Math.max(1, next.height_px * ratio);
@@ -754,7 +780,7 @@ export function clamp_placement_resize_to_limit(
       width_px,
       height_px,
       cols: Math.max(1, Math.min(max_cols, Math.ceil(width_px / (layout.cell_width || BITMAP_CELL_WIDTH)))),
-      rows: Math.max(1, Math.min(max_rows, Math.ceil(height_px / (layout.row_height || BITMAP_ROW_HEIGHT)))),
+      rows: Math.max(1, Math.min(max_rows, bitmap_placement_rows(height_px, row_height))),
       scale_percent: Math.round((width_px / Math.max(1, next.base_width_px)) * 10000) / 100,
     };
   }
@@ -1127,4 +1153,152 @@ export function clamp_text_block_position(
     start_row: Math.max(0, Math.floor(block.start_row)),
     start_col: Math.max(0, Math.min(Math.max(0, columns - 1), Math.floor(block.start_col))),
   };
+}
+
+// 附件卡片矩形（逻辑像素坐标）
+export interface BitmapBorderRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+// 合并后的特殊附件外轮廓与连通区域边界
+export interface BitmapAttachmentOutline {
+  path: string;
+  components: BitmapBorderRect[];
+  segments: { x1: number; y1: number; x2: number; y2: number }[];
+}
+
+// 将多个矩形并集转换为连续线性外轮廓与连通分量（用于多附件边框合并）
+export function build_attachment_union_outline(
+  rectangles: BitmapBorderRect[],
+): BitmapAttachmentOutline {
+  const valid = rectangles.filter(
+    (rect) => rect.right > rect.left && rect.bottom > rect.top,
+  );
+  if (valid.length === 0)
+    return { path: "", components: [], segments: [] };
+  const xs = [...new Set(valid.flatMap((rect) => [rect.left, rect.right]))].sort((a, b) => a - b);
+  const ys = [...new Set(valid.flatMap((rect) => [rect.top, rect.bottom]))].sort((a, b) => a - b);
+  const nx = xs.length - 1;
+  const ny = ys.length - 1;
+  // 以坐标压缩网格判断每个小矩形是否被附件卡片覆盖
+  const covered: boolean[][] = [];
+  for (let iy = 0; iy < ny; iy += 1) {
+    const row: boolean[] = [];
+    for (let ix = 0; ix < nx; ix += 1) {
+      const cell_left = xs[ix];
+      const cell_right = xs[ix + 1];
+      const cell_top = ys[iy];
+      const cell_bottom = ys[iy + 1];
+      row.push(
+        valid.some(
+          (rect) =>
+            rect.left <= cell_left &&
+            rect.right >= cell_right &&
+            rect.top <= cell_top &&
+            rect.bottom >= cell_bottom,
+        ),
+      );
+    }
+    covered.push(row);
+  }
+  const is_covered = (ix: number, iy: number): boolean =>
+    ix >= 0 && ix < nx && iy >= 0 && iy < ny && covered[iy][ix];
+  // 收集覆盖区域与非覆盖区域交界的边界线段
+  const horizontal = new Map<number, { start: number; end: number }[]>();
+  const vertical = new Map<number, { start: number; end: number }[]>();
+  const add_segment = (
+    map: Map<number, { start: number; end: number }[]>,
+    key: number,
+    start: number,
+    end: number,
+  ) => {
+    const list = map.get(key) ?? [];
+    list.push({ start, end });
+    map.set(key, list);
+  };
+  for (let iy = 0; iy < ny; iy += 1) {
+    for (let ix = 0; ix < nx; ix += 1) {
+      if (!covered[iy][ix])
+        continue;
+      const left = xs[ix];
+      const right = xs[ix + 1];
+      const top = ys[iy];
+      const bottom = ys[iy + 1];
+      if (!is_covered(ix, iy - 1))
+        add_segment(horizontal, top, left, right);
+      if (!is_covered(ix, iy + 1))
+        add_segment(horizontal, bottom, left, right);
+      if (!is_covered(ix - 1, iy))
+        add_segment(vertical, left, top, bottom);
+      if (!is_covered(ix + 1, iy))
+        add_segment(vertical, right, top, bottom);
+    }
+  }
+  // 合并同一直线上相邻或重叠的边界区间
+  const merge_intervals = (intervals: { start: number; end: number }[]) => {
+    const sorted = [...intervals].sort((a, b) => a.start - b.start || a.end - b.end);
+    const merged: { start: number; end: number }[] = [];
+    for (const item of sorted) {
+      const last = merged[merged.length - 1];
+      if (last && item.start <= last.end + 1e-6)
+        last.end = Math.max(last.end, item.end);
+      else
+        merged.push({ ...item });
+    }
+    return merged;
+  };
+  const segments: { x1: number; y1: number; x2: number; y2: number }[] = [];
+  const path_parts: string[] = [];
+  for (const [y, intervals] of horizontal.entries()) {
+    for (const interval of merge_intervals(intervals)) {
+      segments.push({ x1: interval.start, y1: y, x2: interval.end, y2: y });
+      path_parts.push(`M${interval.start} ${y}L${interval.end} ${y}`);
+    }
+  }
+  for (const [x, intervals] of vertical.entries()) {
+    for (const interval of merge_intervals(intervals)) {
+      segments.push({ x1: x, y1: interval.start, x2: x, y2: interval.end });
+      path_parts.push(`M${x} ${interval.start}L${x} ${interval.end}`);
+    }
+  }
+  // 四邻接遍历覆盖网格，提取每个连续合并区域的包围盒
+  const visited: boolean[][] = covered.map((row) => row.map(() => false));
+  const components: BitmapBorderRect[] = [];
+  for (let iy = 0; iy < ny; iy += 1) {
+    for (let ix = 0; ix < nx; ix += 1) {
+      if (!covered[iy][ix] || visited[iy][ix])
+        continue;
+      const stack: [number, number][] = [[ix, iy]];
+      visited[iy][ix] = true;
+      let min_x = Infinity;
+      let min_y = Infinity;
+      let max_x = -Infinity;
+      let max_y = -Infinity;
+      while (stack.length > 0) {
+        const [cx, cy] = stack.pop()!;
+        min_x = Math.min(min_x, xs[cx]);
+        max_x = Math.max(max_x, xs[cx + 1]);
+        min_y = Math.min(min_y, ys[cy]);
+        max_y = Math.max(max_y, ys[cy + 1]);
+        const neighbors: [number, number][] = [
+          [cx - 1, cy],
+          [cx + 1, cy],
+          [cx, cy - 1],
+          [cx, cy + 1],
+        ];
+        for (const [nx2, ny2] of neighbors) {
+          if (is_covered(nx2, ny2) && !visited[ny2][nx2]) {
+            visited[ny2][nx2] = true;
+            stack.push([nx2, ny2]);
+          }
+        }
+      }
+      components.push({ left: min_x, top: min_y, right: max_x, bottom: max_y });
+    }
+  }
+  components.sort((a, b) => a.top - b.top || a.left - b.left);
+  return { path: path_parts.join(""), components, segments };
 }

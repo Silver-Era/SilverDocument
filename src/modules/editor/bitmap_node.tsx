@@ -11,13 +11,18 @@ import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tip
 import { build_asset_url } from "../../shared/utils/asset";
 import VideoPlayer from "../../shared/components/VideoPlayer";
 import {
+  BITMAP_ATTACHMENT_INFO_HEIGHT,
   BITMAP_ROW_HEIGHT,
   bitmap_block_row_count,
   bitmap_block_special_rows,
+  bitmap_card_height,
+  bitmap_placement_rows,
   bitmap_row_free_segment,
+  build_attachment_union_outline,
   clamp_placement_move_to_limit,
   clamp_placement_resize_to_limit,
   clamp_text_block_position,
+  clear_block_special_attachments,
   create_bitmap_id,
   get_bitmap_drag_limit,
   move_bitmap_empty_cursor,
@@ -308,6 +313,7 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getP
   const [error_text, set_error_text] = useState<string | null>(null);
   const [limit_panel_open, set_limit_panel_open] = useState(false);
   const [limit_draft, set_limit_draft] = useState<BitmapDragLimit | null>(null);
+  const [limit_panel_anchor, set_limit_panel_anchor] = useState({ left: 0, top: 0 });
   const drag_session_ref = useRef<PlacementDragSession | null>(null);
 
   // 当前位图块包含的附件占位
@@ -360,6 +366,23 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getP
     ? 0
     : content_rows * row_height;
   const stage_height = canvas_height * scale;
+  // 附件卡片展示框外轮廓（含信息框高度），多个附件的线性边框按并集合并
+  const attachment_outline = useMemo(
+    () =>
+      build_attachment_union_outline(
+        placements.map((placement) => {
+          const left = placement.col * cell_width;
+          const top = placement.row * row_height;
+          return {
+            left,
+            top,
+            right: left + placement.width_px,
+            bottom: top + bitmap_card_height(placement.height_px),
+          };
+        }),
+      ),
+    [placements, cell_width, row_height],
+  );
 
   // 更新文字块列表到节点属性
   const commit_text_blocks = useCallback(
@@ -408,7 +431,7 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getP
     const safe_width = Math.max(1, width_px);
     const safe_height = Math.max(1, height_px);
     const cols = Math.max(1, Math.min(columns, Math.ceil(safe_width / cell_width)));
-    const rows = Math.max(1, Math.ceil(safe_height / row_height));
+    const rows = bitmap_placement_rows(safe_height, row_height);
     const max_col = Math.max(0, columns - cols);
     const clamped_col = Math.max(0, Math.min(max_col, Math.floor(col)));
     const next: BitmapAttachmentPlacement = {
@@ -605,7 +628,7 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getP
   }
 
   // 打开拖拽限制框设置面板，默认覆盖当前位图范围
-  function open_limit_panel() {
+  function open_limit_panel(anchor: { left: number; top: number } = { left: 0, top: 0 }) {
     const base: BitmapDragLimit = drag_limit ?? {
       enabled: true,
       min_row: 0,
@@ -614,6 +637,7 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getP
       max_col: columns - 1,
     };
     set_limit_draft({ ...base });
+    set_limit_panel_anchor(anchor);
     set_limit_panel_open(true);
   }
 
@@ -637,6 +661,15 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getP
     commit_layout(set_bitmap_drag_limit(current_layout, block_id, null));
     set_limit_draft(null);
     set_limit_panel_open(false);
+  }
+
+  // 一键清空当前位图块全部特殊附件、文字块并移除空位图块
+  function handle_clear_block_contents() {
+    const current_layout = get_editor_bitmap_layout(editor);
+    commit_layout(clear_block_special_attachments(current_layout, block_id));
+    set_limit_draft(null);
+    set_limit_panel_open(false);
+    deleteNode();
   }
 
   // 开始拖拽附件：使用 window 级指针监听，避免节点视图重渲染导致事件丢失
@@ -846,19 +879,6 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getP
               transform: `scale(${scale})`,
             }}
           >
-            {drag_limit?.enabled && (
-              <div
-                className="bitmap-drag-limit-box"
-                data-bitmap-drag-limit-box="true"
-                title="特殊附件拖拽限制框"
-                style={{
-                  left: `${drag_limit.min_col * cell_width}px`,
-                  top: `${drag_limit.min_row * row_height}px`,
-                  width: `${Math.max(1, drag_limit.max_col - drag_limit.min_col + 1) * cell_width}px`,
-                  height: `${Math.max(1, drag_limit.max_row - drag_limit.min_row + 1) * row_height}px`,
-                }}
-              />
-            )}
             {text_blocks.map((block) => {
               const width_px = text_block_column_width(
                 layout,
@@ -901,7 +921,7 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getP
                     left: `${placement.col * cell_width}px`,
                     top: `${placement.row * row_height}px`,
                     width: `${placement.width_px}px`,
-                    height: `${placement.height_px}px`,
+                    height: `${bitmap_card_height(placement.height_px)}px`,
                   }}
                   onPointerDown={(event) => {
                     event.stopPropagation();
@@ -911,14 +931,16 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getP
                     start_placement_drag(event, placement, "move");
                   }}
                 >
-                  <div className="bitmap-attachment-head">
+                  <div
+                    className="bitmap-attachment-head"
+                    style={{ height: `${BITMAP_ATTACHMENT_INFO_HEIGHT}px` }}
+                  >
                     <div
                       className="bitmap-attachment-title"
                       data-bitmap-drag-handle="true"
                       title="按住拖拽附件（占用位图任意位置）"
                       onPointerDown={(event) => start_placement_drag(event, placement, "move")}
                     >
-                      <span className="bitmap-attachment-grip">⋮⋮</span>
                       <span className="bitmap-attachment-name" title={placement.name}>
                         {placement.name}
                       </span>
@@ -1069,36 +1091,53 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getP
                 </div>
               );
             })}
+            {attachment_outline.path !== "" && (
+              <svg
+                className="bitmap-attachment-outline"
+                data-bitmap-attachment-outline="true"
+                width={expected_width}
+                height={Math.max(1, canvas_height)}
+                viewBox={`0 0 ${expected_width} ${Math.max(1, canvas_height)}`}
+                aria-hidden="true"
+              >
+                <path d={attachment_outline.path} />
+              </svg>
+            )}
+            {attachment_outline.components.map((component, index) => (
+              <button
+                key={`${component.left}-${component.top}-${index}`}
+                type="button"
+                className="bitmap-attachment-menu"
+                data-bitmap-limit-toggle="true"
+                title="设置拖拽范围或删除特殊行全部内容"
+                style={{
+                  left: `${component.left}px`,
+                  top: `${component.top}px`,
+                }}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  open_limit_panel({
+                    left: component.left * scale,
+                    top: component.top * scale + 20,
+                  });
+                }}
+              >
+                <span className="bitmap-attachment-menu-bars" aria-hidden="true" />
+              </button>
+            ))}
           </div>
         </div>
       </div>
-      {placements.length > 0 && (
-        <div
-          className="bitmap-block-tools"
-          onPointerDown={(event) => event.stopPropagation()}
-        >
-          <button
-            type="button"
-            className="bitmap-block-tool"
-            title="设置特殊附件拖拽限制框，限定可拖拽范围"
-            data-bitmap-limit-toggle="true"
-            onClick={() => {
-              if (limit_panel_open) {
-                set_limit_panel_open(false);
-                return;
-              }
-              open_limit_panel();
-            }}
-          >
-            拖拽范围
-          </button>
-        </div>
-      )}
       {placements.length > 0 && limit_panel_open && limit_draft && (
         <div
           className="bitmap-limit-panel"
           data-bitmap-limit-panel="true"
           onPointerDown={(event) => event.stopPropagation()}
+          style={{
+            left: `${Math.max(0, Math.min(limit_panel_anchor.left, Math.max(0, stage_width - 214)))}px`,
+            top: `${limit_panel_anchor.top}px`,
+          }}
         >
           <label className="bitmap-limit-enable">
             <input
@@ -1106,7 +1145,7 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getP
               checked={limit_draft.enabled}
               onChange={(event) => update_limit_draft({ enabled: event.target.checked })}
             />
-            启用拖拽限制框
+            启用拖拽范围限制
           </label>
           <div className="bitmap-limit-grid">
             <label>
@@ -1169,6 +1208,14 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getP
             </label>
           </div>
           <div className="bitmap-limit-actions">
+            <button
+              type="button"
+              className="bitmap-limit-delete"
+              title="删除当前特殊位图块内全部特殊附件与文字"
+              onClick={handle_clear_block_contents}
+            >
+              删除全部内容
+            </button>
             <button type="button" className="bitmap-limit-confirm" onClick={apply_limit_panel}>
               应用
             </button>

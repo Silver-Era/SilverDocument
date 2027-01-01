@@ -1,13 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
+  BITMAP_ATTACHMENT_INFO_HEIGHT,
   BITMAP_CELL_WIDTH,
   BITMAP_ROW_HEIGHT,
   bitmap_block_special_rows,
+  bitmap_card_height,
   bitmap_get_bit,
+  bitmap_placement_rows,
   bitmap_row_free_segment,
+  build_attachment_union_outline,
   build_block_occupancy_rows,
   clamp_placement_move_to_limit,
   clamp_placement_resize_to_limit,
+  clear_block_special_attachments,
   create_empty_bitmap_layout,
   create_special_placement,
   find_free_bitmap_placement,
@@ -184,12 +189,17 @@ describe("bitmap_layout", () => {
     });
     expect(first.special).toBe(true);
     expect(first.cols).toBe(10);
-    expect(first.rows).toBe(2);
+    expect(first.rows).toBe(bitmap_placement_rows(54, BITMAP_ROW_HEIGHT));
     expect(first.scale_percent).toBe(100);
     expect(first.base_width_px).toBe(40);
     expect(first.base_height_px).toBe(54);
     layout = insert_special_attachment(layout, "block_1", first).layout;
-    const free = find_free_bitmap_placement(layout, "block_1", 10, 2);
+    const free = find_free_bitmap_placement(
+      layout,
+      "block_1",
+      10,
+      bitmap_placement_rows(54, BITMAP_ROW_HEIGHT),
+    );
     expect(free.row).toBe(0);
     expect(free.col).toBe(10);
     const second = create_special_placement({
@@ -384,6 +394,8 @@ describe("bitmap_layout", () => {
     expect(resized.col).toBeGreaterThanOrEqual(limit.min_col);
     expect(resized.col + resized.cols - 1).toBeLessThanOrEqual(limit.max_col);
     expect(resized.width_px / resized.height_px).toBeCloseTo(320 / 270, 5);
+    // 缩放后的展示框总高度（媒体 + 信息框）不超过限制框行高
+    expect(bitmap_card_height(resized.height_px)).toBeLessThanOrEqual(6 * BITMAP_ROW_HEIGHT + 1e-6);
   });
 
   it("文字排版不扩展到非特殊行", () => {
@@ -534,5 +546,101 @@ describe("bitmap_layout", () => {
         160,
       ),
     ).toBeNull();
+  });
+
+  it("特殊附件展示框高度计入信息框并纳入位图占位", () => {
+    expect(BITMAP_ATTACHMENT_INFO_HEIGHT).toBeGreaterThan(0);
+    expect(bitmap_card_height(54)).toBe(54 + BITMAP_ATTACHMENT_INFO_HEIGHT);
+    expect(bitmap_placement_rows(54, BITMAP_ROW_HEIGHT)).toBe(
+      Math.ceil((54 + BITMAP_ATTACHMENT_INFO_HEIGHT) / BITMAP_ROW_HEIGHT),
+    );
+    // 最小媒体高度下也至少占用能容纳信息框的行数
+    expect(bitmap_placement_rows(1, BITMAP_ROW_HEIGHT)).toBeGreaterThanOrEqual(2);
+    const placement = create_special_placement({
+      hash: "d".repeat(64),
+      name: "photo.png",
+      mime: "image/png",
+      size: 1024,
+      ext: "png",
+      kind: "image",
+      x_px: 0,
+      y_px: 0,
+      width_px: 40,
+      height_px: 54,
+    });
+    expect(placement.rows).toBe(bitmap_placement_rows(54, BITMAP_ROW_HEIGHT));
+    expect(bitmap_card_height(placement.height_px)).toBe(54 + BITMAP_ATTACHMENT_INFO_HEIGHT);
+  });
+
+  it("清空位图块全部特殊附件并保留其他位图块", () => {
+    let layout = create_empty_bitmap_layout();
+    layout = insert_special_attachment(layout, "block_a", make_placement("a", 0, 0, 2, 6)).layout;
+    layout = insert_special_attachment(layout, "block_b", make_placement("b", 0, 0, 2, 6)).layout;
+    layout = set_bitmap_drag_limit(layout, "block_a", {
+      enabled: true,
+      min_row: 0,
+      max_row: 3,
+      min_col: 0,
+      max_col: 10,
+    });
+    layout = clear_block_special_attachments(layout, "block_a");
+    expect(layout.nodes).toHaveLength(1);
+    expect(layout.nodes[0].block_id).toBe("block_b");
+    expect(get_bitmap_drag_limit(layout, "block_a")).toBeNull();
+    expect(list_special_placements(layout).map((item) => item.uid)).toEqual(["b"]);
+    expect(bitmap_block_special_rows(layout, "block_a").size).toBe(0);
+  });
+
+  it("多特殊附件线性边框按矩形并集合并外轮廓", () => {
+    const single = build_attachment_union_outline([
+      { left: 0, top: 0, right: 50, bottom: 40 },
+    ]);
+    expect(single.components).toEqual([{ left: 0, top: 0, right: 50, bottom: 40 }]);
+    expect(single.segments).toHaveLength(4);
+    expect(single.path.length).toBeGreaterThan(0);
+    // 相邻矩形共享边合并为连续外轮廓，不保留中间分界线
+    const adjacent = build_attachment_union_outline([
+      { left: 0, top: 0, right: 40, bottom: 40 },
+      { left: 40, top: 0, right: 80, bottom: 40 },
+    ]);
+    expect(adjacent.components).toEqual([{ left: 0, top: 0, right: 80, bottom: 40 }]);
+    expect(adjacent.segments.some((segment) => segment.x1 === 40 && segment.x2 === 40)).toBe(false);
+    expect(
+      adjacent.segments.some(
+        (segment) =>
+          segment.y1 === 0 &&
+          segment.y2 === 0 &&
+          Math.min(segment.x1, segment.x2) === 0 &&
+          Math.max(segment.x1, segment.x2) === 80,
+      ),
+    ).toBe(true);
+    // 重叠矩形内部边界不绘制，整体外轮廓包住并集
+    const overlap = build_attachment_union_outline([
+      { left: 0, top: 0, right: 50, bottom: 40 },
+      { left: 30, top: 10, right: 80, bottom: 60 },
+    ]);
+    expect(overlap.components).toEqual([{ left: 0, top: 0, right: 80, bottom: 60 }]);
+    // 重叠范围内 x=50 的共享内部边界不应出现在轮廓中（仅矩形外露的短边保留）
+    expect(
+      overlap.segments.some(
+        (segment) =>
+          segment.x1 === 50 &&
+          segment.x2 === 50 &&
+          Math.min(segment.y1, segment.y2) >= 10 &&
+          Math.max(segment.y1, segment.y2) <= 40,
+      ),
+    ).toBe(false);
+    // 分离矩形形成两个独立合并边框与菜单锚点
+    const separated = build_attachment_union_outline([
+      { left: 0, top: 0, right: 20, bottom: 20 },
+      { left: 40, top: 0, right: 60, bottom: 20 },
+    ]);
+    expect(separated.components).toEqual([
+      { left: 0, top: 0, right: 20, bottom: 20 },
+      { left: 40, top: 0, right: 60, bottom: 20 },
+    ]);
+    expect(separated.segments.some((segment) => segment.x1 === 20 && segment.x2 === 20)).toBe(true);
+    expect(separated.segments.some((segment) => segment.x1 === 40 && segment.x2 === 40)).toBe(true);
+    expect(build_attachment_union_outline([]).path).toBe("");
   });
 });
