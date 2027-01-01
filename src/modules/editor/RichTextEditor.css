@@ -176,12 +176,6 @@
   box-shadow: 0 10px 28px rgba(20, 30, 45, 0.16);
 }
 
-.toolbar-dropdown-menu-right {
-  right: 0;
-  left: auto;
-  min-width: 172px;
-}
-
 .toolbar-dropdown-item {
   display: flex;
   align-items: center;

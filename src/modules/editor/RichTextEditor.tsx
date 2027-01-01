@@ -797,6 +797,53 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
         </div>
       ) : (
       <div className="editor-toolbar editor-toolbar-yuque" role="toolbar" aria-label="编辑工具栏">
+        <div className="toolbar-dropdown" ref={more_menu_ref}>
+          <button
+            type="button"
+            className={`toolbar-button toolbar-dropdown-more${more_menu_open ? " toolbar-button-active" : ""}`}
+            title="更多工具（清除格式 / 分隔线 / 快捷词 / 图集 / 插入附件 / 加密文本）"
+            aria-haspopup="menu"
+            aria-expanded={more_menu_open}
+            data-toolbar-more-trigger="true"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              set_more_menu_open((previous) => !previous);
+              set_style_menu_open(false);
+            }}
+          >
+            <span>⋯ 更多</span>
+            <span className="toolbar-dropdown-arrow">▾</span>
+          </button>
+          {more_menu_open && (
+            <div className="toolbar-dropdown-menu" role="menu" aria-label="更多工具">
+              {MORE_TOOLS.map((tool) => {
+                const active = is_tool_active(tool.id);
+                const busy = tool_busy(tool.id);
+                return (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    role="menuitem"
+                    className={`toolbar-dropdown-item${active ? " toolbar-dropdown-item-active" : ""}${busy ? " toolbar-dropdown-item-busy" : ""}`}
+                    title={tool_title(tool)}
+                    data-tool-id={tool.id}
+                    data-tool-label={tool.label}
+                    disabled={busy}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      set_more_menu_open(false);
+                      run_tool(tool.id);
+                    }}
+                  >
+                    <span className="toolbar-dropdown-item-icon">{tool.icon}</span>
+                    <span className="toolbar-dropdown-item-label">{tool.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+        <div className="toolbar-divider" aria-hidden="true" />
         <div className="toolbar-group" role="group" aria-label="历史">
           {HISTORY_TOOLS.map((tool) => (
             <ToolbarToolButton
@@ -884,53 +931,6 @@ export default function RichTextEditor({ initial_content, on_change }: RichTextE
               on_click={() => run_tool(tool.id)}
             />
           ))}
-        </div>
-        <div className="toolbar-divider" aria-hidden="true" />
-        <div className="toolbar-dropdown" ref={more_menu_ref}>
-          <button
-            type="button"
-            className={`toolbar-button toolbar-dropdown-more${more_menu_open ? " toolbar-button-active" : ""}`}
-            title="更多工具（清除格式 / 分隔线 / 快捷词 / 图集 / 插入附件 / 加密文本）"
-            aria-haspopup="menu"
-            aria-expanded={more_menu_open}
-            data-toolbar-more-trigger="true"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => {
-              set_more_menu_open((previous) => !previous);
-              set_style_menu_open(false);
-            }}
-          >
-            <span>⋯ 更多</span>
-            <span className="toolbar-dropdown-arrow">▾</span>
-          </button>
-          {more_menu_open && (
-            <div className="toolbar-dropdown-menu toolbar-dropdown-menu-right" role="menu" aria-label="更多工具">
-              {MORE_TOOLS.map((tool) => {
-                const active = is_tool_active(tool.id);
-                const busy = tool_busy(tool.id);
-                return (
-                  <button
-                    key={tool.id}
-                    type="button"
-                    role="menuitem"
-                    className={`toolbar-dropdown-item${active ? " toolbar-dropdown-item-active" : ""}${busy ? " toolbar-dropdown-item-busy" : ""}`}
-                    title={tool_title(tool)}
-                    data-tool-id={tool.id}
-                    data-tool-label={tool.label}
-                    disabled={busy}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => {
-                      set_more_menu_open(false);
-                      run_tool(tool.id);
-                    }}
-                  >
-                    <span className="toolbar-dropdown-item-icon">{tool.icon}</span>
-                    <span className="toolbar-dropdown-item-label">{tool.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
         </div>
         <button
           type="button"
