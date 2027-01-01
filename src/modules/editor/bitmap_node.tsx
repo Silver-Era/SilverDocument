@@ -524,6 +524,29 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
     commit_layout(update_special_attachment(current_layout, placement.uid, next));
   }
 
+  // 当前附件缩放百分比
+  function current_scale_percent(placement: BitmapAttachmentPlacement): number {
+    return placement.scale_percent
+      ?? Math.round((placement.width_px / Math.max(1, placement.base_width_px || placement.width_px)) * 10000) / 100;
+  }
+
+  // 按 1% 步进缩放附件
+  function handle_scale_step(placement: BitmapAttachmentPlacement, delta: number) {
+    const current = current_scale_percent(placement);
+    const next = Math.max(1, Math.round((current + delta) * 100) / 100);
+    handle_scale_percent(placement, String(next));
+  }
+
+  // 按像素宽度精确调整附件（保持原比例）
+  function handle_width_px(placement: BitmapAttachmentPlacement, raw_value: string) {
+    const width = Number(raw_value);
+    if (!Number.isFinite(width) || width <= 0)
+      return;
+    const base_width = placement.base_width_px || placement.width_px;
+    const percent = (width / Math.max(1, base_width)) * 100;
+    handle_scale_percent(placement, String(percent));
+  }
+
   // 删除空位图块
   function handle_delete_empty_block() {
     if (placements.length === 0 && text_blocks.length === 0)
@@ -674,6 +697,70 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
                     {placement.kind === "video" && (
                       <VideoPlayer className="bitmap-attachment-video" src={url} />
                     )}
+                  </div>
+                  <div
+                    className="bitmap-attachment-sizebar"
+                    onPointerDown={(event) => event.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      title="缩小附件（1%）"
+                      onMouseDown={(event) => event.stopPropagation()}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handle_scale_step(placement, -1);
+                      }}
+                    >
+                      −
+                    </button>
+                    <button
+                      type="button"
+                      title="放大附件（1%）"
+                      onMouseDown={(event) => event.stopPropagation()}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handle_scale_step(placement, 1);
+                      }}
+                    >
+                      ＋
+                    </button>
+                    <button
+                      type="button"
+                      title="恢复原始比例（100%）"
+                      onMouseDown={(event) => event.stopPropagation()}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handle_scale_percent(placement, "100");
+                      }}
+                    >
+                      1:1
+                    </button>
+                    <span className="bitmap-attachment-width">
+                      <input
+                        key={`${placement.uid}-width-${Math.round(placement.width_px * 100) / 100}`}
+                        type="number"
+                        className="bitmap-attachment-width-input"
+                        aria-label="自定义附件宽度"
+                        title="直接输入像素宽度（保持原比例）"
+                        min={1}
+                        step="any"
+                        defaultValue={String(Math.round(placement.width_px * 100) / 100)}
+                        onMouseDown={(event) => event.stopPropagation()}
+                        onClick={(event) => event.stopPropagation()}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            handle_width_px(placement, event.currentTarget.value);
+                            event.currentTarget.blur();
+                          }
+                        }}
+                        onBlur={(event) => {
+                          if (Math.abs(Number(event.currentTarget.value) - placement.width_px) > 0.05)
+                            handle_width_px(placement, event.currentTarget.value);
+                        }}
+                      />
+                      <span>px</span>
+                    </span>
                   </div>
                   <span
                     className="bitmap-attachment-resize"

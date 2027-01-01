@@ -157,6 +157,79 @@
   object-fit: contain;
 }
 
+.bitmap-attachment-sizebar {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 18px 1px 3px;
+  background: rgba(255, 255, 255, 0.92);
+  border-top: 1px solid var(--color-border);
+  font-size: 10px;
+  line-height: 16px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.bitmap-attachment-card:hover .bitmap-attachment-sizebar,
+.bitmap-attachment-card:focus-within .bitmap-attachment-sizebar {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.bitmap-attachment-sizebar button {
+  flex-shrink: 0;
+  min-width: 16px;
+  padding: 0 3px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 10px;
+  line-height: 14px;
+  cursor: pointer;
+}
+
+.bitmap-attachment-sizebar button:hover {
+  border-color: var(--color-border);
+  background: #fff;
+  color: var(--color-accent);
+}
+
+.bitmap-attachment-width {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+.bitmap-attachment-width-input {
+  width: 44px;
+  height: 16px;
+  padding: 0 2px;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  background: #fff;
+  color: var(--color-ink);
+  font-family: inherit;
+  font-size: 10px;
+  line-height: 14px;
+  text-align: right;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.bitmap-attachment-width-input:focus {
+  border-color: var(--color-accent);
+}
+
 .bitmap-attachment-resize {
   position: absolute;
   right: 0;

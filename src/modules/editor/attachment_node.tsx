@@ -192,6 +192,15 @@ function AttachmentView({ editor, node, deleteNode, updateAttributes, selected }
     flash_size_badge();
   }
 
+  // 直接输入像素宽度设置缩放比例（保持原比例）
+  function apply_custom_width(raw_value: string) {
+    const numeric = Number(raw_value);
+    if (!Number.isFinite(numeric) || numeric <= 0)
+      return;
+    updateAttributes({ scale: sanitize_scale(numeric / Math.max(1, base_width)) });
+    flash_size_badge();
+  }
+
   // 重置缩放比例
   function reset_scale() {
     updateAttributes({ scale: 1 });
@@ -360,6 +369,31 @@ function AttachmentView({ editor, node, deleteNode, updateAttributes, selected }
                 1:1
               </button>
             )}
+            <span className="attachment-width-control" title="自定义附件宽度（px），保持原比例">
+              <input
+                key={`${attrs.hash}-${Math.round(display_width * 100) / 100}`}
+                type="number"
+                className="attachment-width-input"
+                aria-label="自定义附件宽度"
+                min={1}
+                step="any"
+                defaultValue={String(Math.round(display_width * 100) / 100)}
+                onMouseDown={(event) => event.stopPropagation()}
+                onClick={(event) => event.stopPropagation()}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    apply_custom_width(event.currentTarget.value);
+                    event.currentTarget.blur();
+                  }
+                }}
+                onBlur={(event) => {
+                  if (Math.abs(Number(event.currentTarget.value) - display_width) > 0.05)
+                    apply_custom_width(event.currentTarget.value);
+                }}
+              />
+              <span>px</span>
+            </span>
           </span>
           <button
             type="button"
