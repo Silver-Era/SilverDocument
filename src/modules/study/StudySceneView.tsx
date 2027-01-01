@@ -3,7 +3,6 @@ import { book_list } from "../../shared/ipc/book";
 import { parse_app_error } from "../../shared/ipc/error";
 import { shelf_list } from "../../shared/ipc/shelf";
 import type { Book, Bookshelf } from "../../shared/ipc/types";
-import StudyCharacterSprite from "./StudyCharacterSprite";
 import "./StudySceneView.css";
 
 interface StudySceneViewProps {
@@ -171,8 +170,6 @@ export default function StudySceneView({
             onLoad={() => set_image_loaded(true)}
           />
           {!image_loaded && <div className="study-scene-loading">正在展开书房场景…</div>}
-          {/* 关星采待机精灵动画：覆盖静态人物区域并保持与原场景对齐 */}
-          <StudyCharacterSprite />
 
           {/* 仅显示提示文字、不显示范围框的物件层 */}
           <div className={`study-scene-objects${show_labels ? "" : " study-scene-objects-quiet"}`}>
@@ -223,7 +220,7 @@ export default function StudySceneView({
             <button
               type="button"
               className="study-hotspot study-hotspot-character"
-              style={rect_style("45.0%", "29.5%", "28.0%", "69.0%")}
+              style={rect_style("52.6%", "27.5%", "18.2%", "67.5%")}
               aria-label="关星采：进入设置"
               title="关星采 · 设置"
               onClick={on_open_settings}

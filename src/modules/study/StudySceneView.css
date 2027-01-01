@@ -107,20 +107,6 @@
   font-size: 13px;
 }
 
-/* 关星采待机精灵动画：4×4 透明精灵表按帧播放，定位与原场景人物对齐 */
-.study-character-sprite {
-  position: absolute;
-  top: 29.93%;
-  left: 37.87%;
-  z-index: 1;
-  width: 38.97%;
-  height: 69.28%;
-  background-repeat: no-repeat;
-  background-size: 400% 400%;
-  pointer-events: none;
-  user-select: none;
-}
-
 /* 场景物件提示层：仅保留提示文字，不再显示任何范围框 */
 .study-scene-objects {
   position: absolute;
