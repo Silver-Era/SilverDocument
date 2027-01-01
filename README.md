@@ -11,6 +11,7 @@
 ## 目录
 
 - [项目简介](#项目简介)
+- [界面预览](#界面预览)
 - [功能特性](#功能特性)
   - [文档库与知识组织](#文档库与知识组织)
   - [双界面形态：经典界面与书房](#双界面形态经典界面与书房)
@@ -51,6 +52,48 @@
 - **桌面级交互**：除经典界面外，还提供独立书房场景，以物件热点进入书架、小记、设置等区域。
 
 当前版本为 **0.2.0**，正式支持 Windows 10/11 x64 桌面端。
+
+---
+
+## 界面预览
+
+> 以下实机界面截图均通过无头 Edge 离屏渲染当前前端与独立合成的演示文档库《白银纪事 · 功能示例书》生成，**不包含任何真实本地数据**。
+
+### 书架与书籍
+
+| 经典书架 · 九宫格 | 经典书架 · 侧列书脊 |
+| --- | --- |
+| ![经典书架九宫格](docs/screenshots/01_bookshelf_grid.png) | ![经典书架侧列书脊](docs/screenshots/02_bookshelf_spine.png) |
+
+| 书籍首页（自定义三面书封与目录） | 3D 书籍检视 |
+| --- | --- |
+| ![书籍首页](docs/screenshots/03_book_home.png) | ![3D 书籍检视](docs/screenshots/04_book_inspector.png) |
+
+### 编辑器与内容排版
+
+![富文本编辑器与工具栏](docs/screenshots/05_editor_rich.png)
+
+| 特殊附件位图混排（并集合并线性边框） | 左上角 ≡ 拖拽范围 / 删除全部内容菜单 |
+| --- | --- |
+| ![特殊附件位图混排](docs/screenshots/06_editor_special_attachments.png) | ![特殊附件菜单](docs/screenshots/07_editor_special_menu.png) |
+
+| 图集 · 九宫格 | 图集 · 滑动式 |
+| --- | --- |
+| ![图集九宫格](docs/screenshots/08_editor_gallery_grid.png) | ![图集滑动式](docs/screenshots/09_editor_gallery_carousel.png) |
+
+### 阅读、书房与效率工具
+
+| 阅读窗 | 书房场景 |
+| --- | --- |
+| ![阅读窗](docs/screenshots/10_reading_window.png) | ![书房场景](docs/screenshots/11_study_scene.png) |
+
+| 小记 | 全文搜索 |
+| --- | --- |
+| ![小记](docs/screenshots/12_notes.png) | ![全文搜索](docs/screenshots/13_search.png) |
+
+| 设置 · 文档库 | 设置 · 界面 |
+| --- | --- |
+| ![设置文档库](docs/screenshots/14_settings_library.png) | ![设置界面](docs/screenshots/15_settings_interface.png) |
 
 ---
 
