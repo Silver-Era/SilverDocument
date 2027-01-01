@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { JSONContent } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
+import { TextSelection } from "@tiptap/pm/state";
 import { open } from "@tauri-apps/plugin-dialog";
 import { asset_import } from "../../shared/ipc/asset";
 import { parse_app_error } from "../../shared/ipc/error";
@@ -47,6 +48,7 @@ import {
 } from "./editor_tools";
 import { asset_to_gallery_image, is_image_asset } from "./gallery_utils";
 import { ShortcutWords } from "./shortcut_words_extension";
+import { apply_text_style } from "./text_style";
 import "./RichTextEditor.css";
 
 // 工具栏折叠偏好存储键
@@ -143,6 +145,37 @@ const FORMAT_TOOLS = tools_by_ids(FORMAT_TOOL_IDS);
 const BLOCK_TOOLS = tools_by_ids(BLOCK_TOOL_IDS);
 const MORE_TOOLS = tools_by_ids(MORE_TOOL_IDS);
 
+// 字号选项（null 表示恢复默认 15px）
+const FONT_SIZE_OPTIONS: { value: string | null; label: string }[] = [
+  { value: null, label: "默认" },
+  { value: "12px", label: "12" },
+  { value: "14px", label: "14" },
+  { value: "16px", label: "16" },
+  { value: "18px", label: "18" },
+  { value: "20px", label: "20" },
+  { value: "22px", label: "22" },
+  { value: "24px", label: "24" },
+  { value: "28px", label: "28" },
+  { value: "32px", label: "32" },
+  { value: "36px", label: "36" },
+  { value: "48px", label: "48" },
+];
+
+// 文字颜色选项（null 表示恢复默认文字颜色）
+const TEXT_COLOR_OPTIONS: { value: string | null; label: string }[] = [
+  { value: null, label: "默认" },
+  { value: "#1f2933", label: "墨黑" },
+  { value: "#6b7280", label: "灰色" },
+  { value: "#d93025", label: "红色" },
+  { value: "#e8710a", label: "橙色" },
+  { value: "#b7791f", label: "黄色" },
+  { value: "#188038", label: "绿色" },
+  { value: "#007b83", label: "青色" },
+  { value: "#1a73e8", label: "蓝色" },
+  { value: "#7c3aed", label: "紫色" },
+  { value: "#c2185b", label: "粉色" },
+];
+
 // 富文本编辑器（TipTap / ProseMirror JSON）
 export default function RichTextEditor({
   initial_content,
@@ -176,8 +209,12 @@ export default function RichTextEditor({
   // 语雀式工具栏下拉菜单与容器引用
   const [style_menu_open, set_style_menu_open] = useState(false);
   const [more_menu_open, set_more_menu_open] = useState(false);
+  const [font_size_menu_open, set_font_size_menu_open] = useState(false);
+  const [color_menu_open, set_color_menu_open] = useState(false);
   const style_menu_ref = useRef<HTMLDivElement | null>(null);
   const more_menu_ref = useRef<HTMLDivElement | null>(null);
+  const font_size_menu_ref = useRef<HTMLDivElement | null>(null);
+  const color_menu_ref = useRef<HTMLDivElement | null>(null);
   // 屏幕可展示的正文行数上限（设置页可调）
   const [visible_lines, set_visible_lines] = useState(load_editor_visible_lines);
   // 自动滚屏触发行（输入法活跃且光标后为空白时，到达该行向下滚动一行）
@@ -259,20 +296,29 @@ export default function RichTextEditor({
 
   // 点击工具栏下拉外部或按 Esc 时关闭菜单
   useEffect(() => {
-    if (!style_menu_open && !more_menu_open)
+    if (!style_menu_open && !more_menu_open && !font_size_menu_open && !color_menu_open)
       return;
-    function handle_mousedown(event: MouseEvent) {
-      const target = event.target as Node | null;
-      if (target && (style_menu_ref.current?.contains(target) || more_menu_ref.current?.contains(target)))
-        return;
+    function close_all_menus() {
       set_style_menu_open(false);
       set_more_menu_open(false);
+      set_font_size_menu_open(false);
+      set_color_menu_open(false);
+    }
+    function handle_mousedown(event: MouseEvent) {
+      const target = event.target as Node | null;
+      if (
+        target &&
+        (style_menu_ref.current?.contains(target) ||
+          more_menu_ref.current?.contains(target) ||
+          font_size_menu_ref.current?.contains(target) ||
+          color_menu_ref.current?.contains(target))
+      )
+        return;
+      close_all_menus();
     }
     function handle_keydown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        set_style_menu_open(false);
-        set_more_menu_open(false);
-      }
+      if (event.key === "Escape")
+        close_all_menus();
     }
     document.addEventListener("mousedown", handle_mousedown);
     document.addEventListener("keydown", handle_keydown);
@@ -280,7 +326,7 @@ export default function RichTextEditor({
       document.removeEventListener("mousedown", handle_mousedown);
       document.removeEventListener("keydown", handle_keydown);
     };
-  }, [style_menu_open, more_menu_open]);
+  }, [style_menu_open, more_menu_open, font_size_menu_open, color_menu_open]);
 
   // 切换工具栏折叠状态并持久化偏好
   function toggle_toolbar() {
@@ -467,6 +513,40 @@ export default function RichTextEditor({
   if (!editor)
     return <div className="editor-loading">编辑器准备中…</div>;
 
+  // 附件上传后恢复编辑器焦点并确保存在可见文本光标
+  function restore_editor_cursor_after_upload() {
+    if (!editor || editor.isDestroyed)
+      return;
+    const { state, view } = editor;
+    if (state.selection instanceof TextSelection) {
+      editor.chain().focus().run();
+      return;
+    }
+    const doc_size = state.doc.content.size;
+    // 插入位图块后若文档末尾没有文本块，追加空段落承载光标
+    if (state.selection.to >= doc_size) {
+      editor.chain().focus().insertContentAt(doc_size, { type: "paragraph" }).run();
+      editor.commands.focus("end");
+      return;
+    }
+    const near_after = TextSelection.near(
+      state.doc.resolve(Math.min(state.selection.to, doc_size)),
+      1,
+    );
+    if (near_after instanceof TextSelection) {
+      view.dispatch(state.tr.setSelection(near_after));
+      editor.chain().focus().run();
+      return;
+    }
+    const near_before = TextSelection.near(
+      state.doc.resolve(Math.max(0, state.selection.from)),
+      -1,
+    );
+    if (near_before instanceof TextSelection)
+      view.dispatch(state.tr.setSelection(near_before));
+    editor.chain().focus().run();
+  }
+
   // 将图片/视频等特殊附件加入位图混排块（不存在则创建位图块）
   async function insert_special_assets(special_assets: AssetMeta[]) {
     if (!editor || special_assets.length === 0)
@@ -489,6 +569,12 @@ export default function RichTextEditor({
     const current_layout = get_editor_bitmap_layout(editor);
     const next_layout = await add_special_assets_to_layout(current_layout, target_block_id, special_assets);
     set_editor_bitmap_layout(editor, next_layout, true);
+    // 上传完成后恢复编辑器焦点与可见文本光标
+    restore_editor_cursor_after_upload();
+    window.requestAnimationFrame(() => {
+      if (!editor.isDestroyed)
+        editor.chain().focus().run();
+    });
   }
 
   // 选择本地文件并导入为附件节点（图片/视频进入位图混排，其余作为普通行内附件）
@@ -836,6 +922,18 @@ export default function RichTextEditor({
   // 当前段落样式（用于正文样式下拉展示）
   const active_style_id = STYLE_TOOL_IDS.find((id) => is_tool_active(id)) ?? "paragraph";
   const active_style_tool = EDITOR_TOOL_MAP.get(active_style_id);
+  // 当前选区文字样式（字号与文字颜色）
+  const current_text_style = editor.getAttributes("textStyle") as {
+    fontSize?: string | null;
+    color?: string | null;
+  };
+  const current_font_size = typeof current_text_style.fontSize === "string" && current_text_style.fontSize
+    ? current_text_style.fontSize
+    : "";
+  const current_font_size_label = (current_font_size || "15px").replace(/px$/i, "");
+  const current_color = typeof current_text_style.color === "string" && current_text_style.color
+    ? current_text_style.color
+    : "";
 
   return (
     <div
@@ -874,6 +972,8 @@ export default function RichTextEditor({
             onClick={() => {
               set_more_menu_open((previous) => !previous);
               set_style_menu_open(false);
+              set_font_size_menu_open(false);
+              set_color_menu_open(false);
             }}
           >
             <span>⋯ 更多</span>
@@ -934,6 +1034,8 @@ export default function RichTextEditor({
             onClick={() => {
               set_style_menu_open((previous) => !previous);
               set_more_menu_open(false);
+              set_font_size_menu_open(false);
+              set_color_menu_open(false);
             }}
           >
             <span className="toolbar-dropdown-current">
@@ -970,6 +1072,125 @@ export default function RichTextEditor({
               })}
             </div>
           )}
+        </div>
+        <div className="toolbar-divider" aria-hidden="true" />
+        <div className="toolbar-group" role="group" aria-label="字号与文字颜色">
+          <div className="toolbar-dropdown" ref={font_size_menu_ref}>
+            <button
+              type="button"
+              className={`toolbar-dropdown-trigger toolbar-font-size-trigger${font_size_menu_open ? " toolbar-dropdown-trigger-open" : ""}`}
+              title={`字号（当前 ${current_font_size_label}px）`}
+              aria-haspopup="menu"
+              aria-expanded={font_size_menu_open}
+              data-toolbar-fontsize-trigger="true"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                set_font_size_menu_open((previous) => !previous);
+                set_style_menu_open(false);
+                set_more_menu_open(false);
+                set_color_menu_open(false);
+              }}
+            >
+              <span className="toolbar-font-size-symbol">A</span>
+              <span className="toolbar-font-size-value">{current_font_size_label}</span>
+              <span className="toolbar-dropdown-arrow">▾</span>
+            </button>
+            {font_size_menu_open && (
+              <div className="toolbar-dropdown-menu toolbar-font-size-menu" role="menu" aria-label="字号">
+                {FONT_SIZE_OPTIONS.map((option) => {
+                  const active = option.value === null
+                    ? current_font_size === ""
+                    : current_font_size.toLowerCase() === option.value.toLowerCase();
+                  return (
+                    <button
+                      key={option.value ?? "default"}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={active}
+                      className={`toolbar-dropdown-item toolbar-font-size-item${active ? " toolbar-dropdown-item-active" : ""}`}
+                      title={option.value ? `字号 ${option.label}px` : "恢复默认字号"}
+                      data-font-size={option.value ?? "default"}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        apply_text_style(editor, { fontSize: option.value });
+                        set_font_size_menu_open(false);
+                      }}
+                    >
+                      <span
+                        className="toolbar-dropdown-item-label"
+                        style={option.value ? { fontSize: option.value } : undefined}
+                      >
+                        {option.label}
+                      </span>
+                      {active && <span className="toolbar-dropdown-check">✓</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          <div className="toolbar-dropdown" ref={color_menu_ref}>
+            <button
+              type="button"
+              className={`toolbar-dropdown-trigger toolbar-text-color-trigger${color_menu_open ? " toolbar-dropdown-trigger-open" : ""}`}
+              title={`文字颜色（当前 ${current_color || "默认"}）`}
+              aria-haspopup="menu"
+              aria-expanded={color_menu_open}
+              data-toolbar-color-trigger="true"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                set_color_menu_open((previous) => !previous);
+                set_style_menu_open(false);
+                set_more_menu_open(false);
+                set_font_size_menu_open(false);
+              }}
+            >
+              <span className="toolbar-text-color-symbol">
+                <span
+                  className="toolbar-text-color-letter"
+                  style={{ color: current_color || "var(--color-ink)" }}
+                >
+                  A
+                </span>
+                <span
+                  className="toolbar-text-color-bar"
+                  style={{ background: current_color || "var(--color-ink)" }}
+                />
+              </span>
+              <span className="toolbar-dropdown-arrow">▾</span>
+            </button>
+            {color_menu_open && (
+              <div className="toolbar-dropdown-menu toolbar-color-menu" role="menu" aria-label="文字颜色">
+                {TEXT_COLOR_OPTIONS.map((option) => {
+                  const active = option.value === null
+                    ? current_color === ""
+                    : current_color.toLowerCase() === option.value.toLowerCase();
+                  return (
+                    <button
+                      key={option.value ?? "default"}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={active}
+                      className={`toolbar-color-item${active ? " toolbar-color-item-active" : ""}`}
+                      title={option.value ? `文字颜色：${option.label}` : "恢复默认文字颜色"}
+                      data-text-color={option.value ?? "default"}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        apply_text_style(editor, { color: option.value });
+                        set_color_menu_open(false);
+                      }}
+                    >
+                      {option.value === null ? (
+                        <span className="toolbar-color-default">默认</span>
+                      ) : (
+                        <span className="toolbar-color-dot" style={{ background: option.value }} />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
         <div className="toolbar-divider" aria-hidden="true" />
         <div className="toolbar-group" role="group" aria-label="文本格式">

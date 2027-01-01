@@ -232,6 +232,118 @@
   cursor: progress;
 }
 
+/* 字号与文字颜色基础工具（暂用文本符号替代图片图标） */
+.toolbar-font-size-trigger {
+  gap: 3px;
+  padding: 0 6px;
+}
+
+.toolbar-font-size-symbol {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.toolbar-font-size-value {
+  min-width: 20px;
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 10px;
+  color: var(--color-muted);
+  text-align: right;
+}
+
+.toolbar-text-color-trigger {
+  gap: 3px;
+  padding: 0 6px;
+}
+
+.toolbar-text-color-symbol {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  line-height: 1;
+}
+
+.toolbar-text-color-letter {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.toolbar-text-color-bar {
+  display: block;
+  width: 15px;
+  height: 2px;
+  border-radius: 1px;
+}
+
+.toolbar-font-size-menu {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  width: 176px;
+  min-width: 176px;
+}
+
+.toolbar-font-size-item {
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 5px;
+}
+
+.toolbar-font-size-item .toolbar-dropdown-item-label {
+  flex: 0 0 auto;
+  text-align: center;
+}
+
+.toolbar-color-menu {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+  width: 172px;
+  min-width: 172px;
+}
+
+.toolbar-color-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.toolbar-color-item:hover {
+  border-color: var(--color-border);
+  background: var(--color-paper);
+}
+
+.toolbar-color-item-active {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.toolbar-color-dot {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border: 1px solid rgba(20, 30, 45, 0.18);
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.toolbar-color-default {
+  color: var(--color-ink-soft);
+  font-size: 10px;
+  line-height: 1;
+}
+
 img.tool-icon {
   object-fit: contain;
 }
@@ -302,6 +414,7 @@ img.tool-icon {
   line-height: 1.8;
   font-size: 15px;
   color: var(--color-ink);
+  caret-color: var(--color-ink);
 }
 
 .rich-editor-content > * + * {

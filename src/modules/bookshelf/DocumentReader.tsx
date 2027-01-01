@@ -1,4 +1,4 @@
-import { createElement, useEffect, useRef, type ReactNode } from "react";
+import { createElement, useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import type { ProseMirrorDoc } from "../../shared/ipc/types";
 import VideoPlayer from "../../shared/components/VideoPlayer";
 import { build_asset_url } from "../../shared/utils/asset";
@@ -62,6 +62,14 @@ function apply_marks(text: string, marks: AnyNode["marks"], key: string): ReactN
           {node}
         </a>
       );
+    } else if (mark.type === "textStyle") {
+      const style: CSSProperties = {};
+      if (typeof mark.attrs?.fontSize === "string" && mark.attrs.fontSize)
+        style.fontSize = mark.attrs.fontSize;
+      if (typeof mark.attrs?.color === "string" && mark.attrs.color)
+        style.color = mark.attrs.color;
+      if (Object.keys(style).length > 0)
+        node = <span key={mark_key} style={style}>{node}</span>;
     }
   });
   return node;
