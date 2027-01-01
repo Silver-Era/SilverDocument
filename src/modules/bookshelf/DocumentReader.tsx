@@ -7,11 +7,6 @@ import { format_size } from "../../shared/utils/format";
 import GalleryDisplay from "../editor/gallery_display";
 import BitmapMixedReadOnly from "../editor/bitmap_readonly";
 import {
-  compute_image_placement,
-  normalize_image_layout,
-  normalize_image_offset,
-} from "../editor/attachment_layout";
-import {
   normalize_gallery_collapsed,
   normalize_gallery_images,
   normalize_gallery_layout,
@@ -117,21 +112,8 @@ function ReaderAttachment({ attrs }: { attrs?: Record<string, unknown> }) {
   const is_audio = mime.startsWith("audio/");
   const is_video = mime.startsWith("video/");
   const is_image = mime.startsWith("image/");
-  // 图片附件按位图布局与坐标显示，其余附件保持原卡片样式
-  const image_layout = normalize_image_layout(attrs?.layout);
-  const image_placement = is_image
-    ? compute_image_placement(
-        image_layout,
-        normalize_image_offset(attrs?.offset_x),
-        normalize_image_offset(attrs?.offset_y),
-      )
-    : undefined;
   return (
-    <div
-      className={`reader-attachment${is_image ? ` reader-attachment-image reader-attachment-${image_layout}` : ""}`}
-      data-reader-image-layout={is_image ? image_layout : undefined}
-      style={image_placement}
-    >
+    <div className={`reader-attachment${is_image ? " reader-attachment-image" : ""}`}>
       <div className="reader-attachment-head">
         <span className="reader-attachment-badge">{ext.toUpperCase() || "FILE"}</span>
         <span className="reader-attachment-name">{name}</span>

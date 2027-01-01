@@ -27,9 +27,9 @@ export interface BitmapAttachmentPlacement {
   width_px: number;
   height_px: number;
   // 100% 基准宽高与当前缩放百分比（支持直接输入数值调整比例）
-  base_width_px?: number;
-  base_height_px?: number;
-  scale_percent?: number;
+  base_width_px: number;
+  base_height_px: number;
+  scale_percent: number;
 }
 
 // 文字填充起始行与文字块
@@ -130,23 +130,17 @@ function normalize_placement(raw: unknown): BitmapAttachmentPlacement | null {
   const mime = typeof record.mime === "string"
     ? record.mime
     : kind === "video" ? "video/mp4" : "image/*";
-  let rows = Math.max(1, to_non_negative_int(record.rows, 1));
-  let cols = Math.max(1, to_non_negative_int(record.cols, 1));
-  let width_px = Math.max(1, Number(record.width_px) || cols * BITMAP_CELL_WIDTH);
-  let height_px = Math.max(1, Number(record.height_px) || rows * BITMAP_ROW_HEIGHT);
+  const raw_cols = Math.max(1, to_non_negative_int(record.cols, 1));
+  const raw_rows = Math.max(1, to_non_negative_int(record.rows, 1));
+  const width_px = Math.max(1, Number(record.width_px) || raw_cols * BITMAP_CELL_WIDTH);
+  const height_px = Math.max(1, Number(record.height_px) || raw_rows * BITMAP_ROW_HEIGHT);
   const base_width_px = Math.max(1, Number(record.base_width_px) || width_px);
   const base_height_px = Math.max(1, Number(record.base_height_px) || height_px);
   const scale_percent = Number.isFinite(Number(record.scale_percent)) && Number(record.scale_percent) > 0
     ? Math.round(Number(record.scale_percent) * 100) / 100
     : Math.round((width_px / base_width_px) * 10000) / 100;
-  // 附件缩放统一保持原始宽高比：存在基准尺寸与百分比时按比例还原显示宽高
-  if ((record.base_width_px !== undefined || record.base_height_px !== undefined || record.scale_percent !== undefined)
-    && Number.isFinite(scale_percent) && scale_percent > 0) {
-    width_px = Math.max(1, base_width_px * scale_percent / 100);
-    height_px = Math.max(1, base_height_px * scale_percent / 100);
-    cols = Math.max(1, Math.ceil(width_px / BITMAP_CELL_WIDTH));
-    rows = Math.max(1, Math.ceil(height_px / BITMAP_ROW_HEIGHT));
-  }
+  const rows = Math.max(1, to_non_negative_int(record.rows, Math.ceil(height_px / BITMAP_ROW_HEIGHT)));
+  const cols = Math.max(1, to_non_negative_int(record.cols, Math.ceil(width_px / BITMAP_CELL_WIDTH)));
   return {
     uid: typeof record.uid === "string" && record.uid
       ? record.uid
@@ -228,7 +222,7 @@ function normalize_node(raw: unknown): BitmapNode | null {
   };
 }
 
-// 规范化文档位图布局（兼容旧文档缺失字段）
+// 规范化文档位图布局
 export function normalize_bitmap_layout(raw: unknown): BitmapDocumentLayout {
   const base = create_empty_bitmap_layout();
   if (!raw || typeof raw !== "object")
@@ -241,28 +235,10 @@ export function normalize_bitmap_layout(raw: unknown): BitmapDocumentLayout {
   const nodes = Array.isArray(record.nodes)
     ? record.nodes.map((item) => normalize_node(item)).filter((item): item is BitmapNode => Boolean(item))
     : [];
-  const node_ids = new Set(nodes.map((node) => node.id));
-  // 清理断链与环：按 head 沿 next_id 收集有效节点，未连接的节点按数组顺序补到链尾
-  const ordered: BitmapNode[] = [];
-  const visited = new Set<string>();
-  const map = new Map(nodes.map((node) => [node.id, node]));
-  let cursor: string | null = typeof record.head_id === "string" && node_ids.has(record.head_id)
-    ? record.head_id
-    : nodes[0]?.id ?? null;
-  while (cursor && map.has(cursor) && !visited.has(cursor)) {
-    visited.add(cursor);
-    const node: BitmapNode = map.get(cursor)!;
-    ordered.push(node);
-    cursor = node.next_id && map.has(node.next_id) ? node.next_id : null;
-  }
-  for (const node of nodes) {
-    if (!visited.has(node.id))
-      ordered.push(node);
-  }
-  for (let index = 0; index < ordered.length; index += 1) {
-    const node = ordered[index];
+  for (let index = 0; index < nodes.length; index += 1) {
+    const node = nodes[index];
     node.cols = columns;
-    node.next_id = index + 1 < ordered.length ? ordered[index + 1].id : null;
+    node.next_id = index + 1 < nodes.length ? nodes[index + 1].id : null;
     if (node.rows.length !== node.end_row - node.start_row + 1)
       node.rows = normalize_bitmap_rows(node.rows, node.end_row - node.start_row + 1, columns);
   }
@@ -271,8 +247,8 @@ export function normalize_bitmap_layout(raw: unknown): BitmapDocumentLayout {
     cell_width: Math.max(1, Number(record.cell_width) || BITMAP_CELL_WIDTH),
     row_height: Math.max(1, Number(record.row_height) || BITMAP_ROW_HEIGHT),
     columns,
-    head_id: ordered[0]?.id ?? null,
-    nodes: ordered,
+    head_id: nodes[0]?.id ?? null,
+    nodes,
   };
 }
 

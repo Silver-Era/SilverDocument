@@ -16,7 +16,6 @@ import {
 } from "../../shared/utils/keybindings";
 import { is_tool_shortcut_word, split_shortcut_lines } from "../../shared/utils/shortcut_words";
 import type { AssetMeta, Keybinding, ProseMirrorDoc, ShortcutWord } from "../../shared/ipc/types";
-import { normalize_editor_content } from "./content_normalize";
 import {
   create_bitmap_id,
   special_attachment_kind,
@@ -336,7 +335,7 @@ export default function RichTextEditor({
     {
       extensions: editor_extensions,
       // 兼容历史块级附件：载入前包裹进行内段落
-      content: normalize_editor_content(initial_content) as unknown as JSONContent,
+      content: initial_content as unknown as JSONContent,
       shouldRerenderOnTransaction: true,
       editorProps: {
         attributes: {

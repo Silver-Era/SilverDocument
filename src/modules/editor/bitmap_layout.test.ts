@@ -25,6 +25,8 @@ function make_placement(
   rows: number,
   cols: number,
 ): BitmapAttachmentPlacement {
+  const width_px = cols * BITMAP_CELL_WIDTH;
+  const height_px = rows * BITMAP_ROW_HEIGHT;
   return {
     uid,
     hash: "a".repeat(64),
@@ -38,16 +40,18 @@ function make_placement(
     col,
     rows,
     cols,
-    width_px: cols * BITMAP_CELL_WIDTH,
-    height_px: rows * BITMAP_ROW_HEIGHT,
+    width_px,
+    height_px,
+    base_width_px: width_px,
+    base_height_px: height_px,
+    scale_percent: 100,
   };
 }
 
 describe("bitmap_layout", () => {
-  it("规范化历史文档布局并串联链表", () => {
+  it("规范化文档布局并串联链表", () => {
     const layout = normalize_bitmap_layout({
       columns: 160,
-      head_id: "node_b",
       nodes: [
         {
           id: "node_a",
@@ -65,30 +69,34 @@ describe("bitmap_layout", () => {
         },
       ],
     });
-    expect(layout.head_id).toBe("node_b");
-    expect(layout.nodes.map((node) => node.id)).toEqual(["node_b", "node_a"]);
-    expect(layout.nodes[0].next_id).toBe("node_a");
+    expect(layout.head_id).toBe("node_a");
+    expect(layout.nodes.map((node) => node.id)).toEqual(["node_a", "node_b"]);
+    expect(layout.nodes[0].next_id).toBe("node_b");
     expect(layout.nodes[1].next_id).toBeNull();
     const occupancy = build_block_occupancy_rows(layout, "block_1", 160);
     expect(occupancy.get(0)?.has(0)).toBe(true);
     expect(occupancy.get(4)?.has(2)).toBe(true);
     expect(normalize_bitmap_layout(null).nodes).toEqual([]);
     expect(normalize_bitmap_text_blocks([{ id: "t1", start_row: 1, start_col: 3, text: "hi" }])[0].text).toBe("hi");
-    // 旧数据缺失缩放字段时按 100% 与当前宽高补齐，手动百分比保留
     const scaled = normalize_bitmap_layout({
       columns: 160,
-      head_id: "n1",
       nodes: [{
         id: "n1",
         block_id: "b1",
         start_row: 0,
         end_row: 0,
-        attachments: [{ ...make_placement("s", 0, 0, 1, 10), width_px: 60, scale_percent: 150, base_width_px: 40 }],
+        attachments: [{
+          ...make_placement("s", 0, 0, 1, 10),
+          width_px: 60,
+          height_px: 40.5,
+          base_width_px: 40,
+          base_height_px: 27,
+          scale_percent: 150,
+        }],
       }],
     });
     expect(scaled.nodes[0].attachments[0].scale_percent).toBe(150);
     expect(scaled.nodes[0].attachments[0].base_width_px).toBe(40);
-    // 仅按百分比等比例缩放，宽高保持基准比例
     expect(scaled.nodes[0].attachments[0].width_px).toBe(60);
     expect(scaled.nodes[0].attachments[0].height_px).toBeCloseTo(40.5);
   });

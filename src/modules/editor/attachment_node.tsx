@@ -15,11 +15,6 @@ import {
   format_rename_error,
   prompt_attachment_rename,
 } from "./attachment_rename";
-import {
-  compute_image_placement,
-  normalize_image_layout,
-  normalize_image_offset,
-} from "./attachment_layout";
 import "./attachment_node.css";
 
 // 附件节点属性
@@ -30,9 +25,6 @@ interface AttachmentAttrs {
   size: number;
   ext: string;
   scale: number;
-  layout?: string;
-  offset_x?: number;
-  offset_y?: number;
 }
 
 // 附件拖拽缩放会话状态
@@ -107,13 +99,6 @@ function AttachmentView({ editor, node, deleteNode, updateAttributes, selected }
   // 显示宽度按比例自由伸缩，不再限制最大宽度与最小宽度
   const display_width = Math.max(1, base_width * effective_scale);
   const display_percent = Math.round(effective_scale * 10000) / 100;
-  // 兼容历史图片位图布局字段（仅用于旧文档渲染，不再提供编辑控件）
-  const image_layout = normalize_image_layout(attrs.layout);
-  const committed_offset_x = normalize_image_offset(attrs.offset_x);
-  const committed_offset_y = normalize_image_offset(attrs.offset_y);
-  const placement_style = is_image
-    ? compute_image_placement(image_layout, committed_offset_x, committed_offset_y)
-    : undefined;
   const size_text = occupied_size
     ? `${occupied_size.width} × ${occupied_size.height} px`
     : `${Math.round(display_width)} px`;
@@ -292,11 +277,8 @@ function AttachmentView({ editor, node, deleteNode, updateAttributes, selected }
       data-attachment-kind={media_kind}
       data-bitmap={is_image ? "true" : "false"}
       data-scale={effective_scale}
-      data-image-layout={is_image ? image_layout : undefined}
-      data-offset-x={is_image ? committed_offset_x : undefined}
-      data-offset-y={is_image ? committed_offset_y : undefined}
       data-resizing={resizing ? "true" : "false"}
-      style={{ width: `${display_width}px`, ...placement_style }}
+      style={{ width: `${display_width}px` }}
     >
       <span className={`attachment-card${is_image ? " attachment-card-bitmap" : ""}`} ref={card_ref}>
         <span className="attachment-header">
@@ -473,7 +455,6 @@ export const Attachment = Node.create({
   atom: true,
   draggable: true,
   selectable: true,
-
   addAttributes() {
     return {
       hash: { default: "" },
@@ -482,35 +463,6 @@ export const Attachment = Node.create({
       size: { default: 0 },
       ext: { default: "" },
       scale: { default: 1 },
-      // 特殊附件内部标记（图片/视频统一标记，用户界面不可感知）
-      special: {
-        default: false,
-        parseHTML: (element) => element.getAttribute("data-special-attachment") === "true",
-        renderHTML: (attributes) => ({
-          "data-special-attachment": attributes.special ? "true" : "false",
-        }),
-      },
-      layout: {
-        default: "left",
-        parseHTML: (element) => element.getAttribute("data-layout") || "left",
-        renderHTML: (attributes) => ({
-          "data-layout": normalize_image_layout(attributes.layout),
-        }),
-      },
-      offset_x: {
-        default: 0,
-        parseHTML: (element) => normalize_image_offset(element.getAttribute("data-offset-x")),
-        renderHTML: (attributes) => ({
-          "data-offset-x": String(normalize_image_offset(attributes.offset_x)),
-        }),
-      },
-      offset_y: {
-        default: 0,
-        parseHTML: (element) => normalize_image_offset(element.getAttribute("data-offset-y")),
-        renderHTML: (attributes) => ({
-          "data-offset-y": String(normalize_image_offset(attributes.offset_y)),
-        }),
-      },
     };
   },
 
