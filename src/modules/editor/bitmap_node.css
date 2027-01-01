@@ -50,13 +50,13 @@
   overflow-wrap: anywhere;
 }
 
-/* 位图中的特殊附件卡片（保持与普通附件卡片接近的外观） */
+/* 位图中的特殊附件卡片（多行信息框保证名称与缩放数字完整显示） */
 .bitmap-attachment-card {
   position: absolute;
   z-index: 4;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: visible;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: #fff;
@@ -65,19 +65,28 @@
 }
 
 .bitmap-attachment-head {
+  position: relative;
+  z-index: 6;
   display: flex;
-  align-items: center;
+  flex-direction: column;
   flex-shrink: 0;
   gap: 3px;
-  height: 20px;
-  padding: 0 3px;
+  min-width: 150px;
+  padding: 3px 4px;
   background: rgba(248, 246, 241, 0.96);
   border-bottom: 1px solid var(--color-border);
+  border-radius: calc(var(--radius-sm) - 1px) calc(var(--radius-sm) - 1px) 0 0;
   color: var(--color-ink-soft);
   font-size: 10px;
-  line-height: 20px;
-  cursor: move;
+  line-height: 1.4;
   user-select: none;
+}
+
+.bitmap-attachment-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 3px;
+  cursor: move;
   touch-action: none;
 }
 
@@ -90,36 +99,80 @@
 .bitmap-attachment-name {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.35;
 }
 
-.bitmap-attachment-percent {
+.bitmap-attachment-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 4px;
+}
+
+.bitmap-attachment-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   flex-shrink: 0;
-  width: 40px;
-  height: 16px;
-  padding: 0 2px;
+}
+
+.bitmap-attachment-percent,
+.bitmap-attachment-width-input {
+  flex-shrink: 0;
+  height: 18px;
+  padding: 0 3px;
   border: 1px solid var(--color-border);
   border-radius: 3px;
   background: #fff;
   color: var(--color-ink);
-  font-family: inherit;
+  font-family: "Cascadia Code", Consolas, monospace;
   font-size: 10px;
-  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
   text-align: right;
   outline: none;
   box-sizing: border-box;
+  appearance: textfield;
+  -moz-appearance: textfield;
 }
 
-.bitmap-attachment-percent:focus {
+.bitmap-attachment-percent {
+  width: 64px;
+}
+
+.bitmap-attachment-width-input {
+  width: 70px;
+}
+
+.bitmap-attachment-percent::-webkit-inner-spin-button,
+.bitmap-attachment-percent::-webkit-outer-spin-button,
+.bitmap-attachment-width-input::-webkit-inner-spin-button,
+.bitmap-attachment-width-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.bitmap-attachment-percent:focus,
+.bitmap-attachment-width-input:focus {
   border-color: var(--color-accent);
 }
 
-.bitmap-attachment-percent-unit {
+.bitmap-attachment-unit {
   flex-shrink: 0;
   color: var(--color-muted);
   font-size: 10px;
+}
+
+.bitmap-attachment-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
 }
 
 .bitmap-attachment-tool {
@@ -146,6 +199,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
+  border-radius: 0 0 calc(var(--radius-sm) - 1px) calc(var(--radius-sm) - 1px);
   background: #10141a;
 }
 
@@ -161,79 +216,6 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
-}
-
-.bitmap-attachment-sizebar {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 1px 18px 1px 3px;
-  background: rgba(255, 255, 255, 0.92);
-  border-top: 1px solid var(--color-border);
-  font-size: 10px;
-  line-height: 16px;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.12s ease;
-}
-
-.bitmap-attachment-card:hover .bitmap-attachment-sizebar,
-.bitmap-attachment-card:focus-within .bitmap-attachment-sizebar {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.bitmap-attachment-sizebar button {
-  flex-shrink: 0;
-  min-width: 16px;
-  padding: 0 3px;
-  border: 1px solid transparent;
-  border-radius: 3px;
-  background: transparent;
-  color: var(--color-muted);
-  font-size: 10px;
-  line-height: 14px;
-  cursor: pointer;
-}
-
-.bitmap-attachment-sizebar button:hover {
-  border-color: var(--color-border);
-  background: #fff;
-  color: var(--color-accent);
-}
-
-.bitmap-attachment-width {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  margin-left: auto;
-  color: var(--color-muted);
-  font-size: 10px;
-}
-
-.bitmap-attachment-width-input {
-  width: 44px;
-  height: 16px;
-  padding: 0 2px;
-  border: 1px solid var(--color-border);
-  border-radius: 3px;
-  background: #fff;
-  color: var(--color-ink);
-  font-family: inherit;
-  font-size: 10px;
-  line-height: 14px;
-  text-align: right;
-  outline: none;
-  box-sizing: border-box;
-}
-
-.bitmap-attachment-width-input:focus {
-  border-color: var(--color-accent);
 }
 
 .bitmap-attachment-resize {
@@ -253,6 +235,153 @@
 
 .bitmap-attachment-resize:hover {
   opacity: 1;
+}
+
+/* 位图块级拖拽限制框（虚线边界提示） */
+.bitmap-drag-limit-box {
+  position: absolute;
+  z-index: 1;
+  border: 1px dashed var(--color-accent);
+  border-radius: 2px;
+  background: rgba(79, 107, 134, 0.04);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+/* 位图块工具区：悬停时显示拖拽范围入口 */
+.bitmap-block-tools {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 8;
+  display: flex;
+  gap: 2px;
+  opacity: 0.55;
+  transition: opacity 0.12s ease;
+}
+
+.bitmap-mixed-block:hover .bitmap-block-tools,
+.bitmap-mixed-block:focus-within .bitmap-block-tools {
+  opacity: 1;
+}
+
+.bitmap-block-tool {
+  padding: 0 5px;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--color-muted);
+  font-size: 10px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.bitmap-block-tool:hover {
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+/* 拖拽限制框设置面板 */
+.bitmap-limit-panel {
+  position: absolute;
+  top: 4px;
+  right: 0;
+  z-index: 20;
+  width: 214px;
+  padding: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  box-shadow: 0 4px 14px rgba(20, 30, 45, 0.18);
+  color: var(--color-ink-soft);
+  font-size: 11px;
+  line-height: 1.5;
+  box-sizing: border-box;
+}
+
+.bitmap-limit-enable {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.bitmap-limit-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 6px;
+}
+
+.bitmap-limit-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+.bitmap-limit-grid input {
+  width: 100%;
+  height: 20px;
+  padding: 0 3px;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  background: #fff;
+  color: var(--color-ink);
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 10px;
+  line-height: 18px;
+  text-align: right;
+  outline: none;
+  box-sizing: border-box;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.bitmap-limit-grid input::-webkit-inner-spin-button,
+.bitmap-limit-grid input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.bitmap-limit-grid input:focus {
+  border-color: var(--color-accent);
+}
+
+.bitmap-limit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.bitmap-limit-actions button {
+  padding: 1px 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  background: #fff;
+  color: var(--color-ink-soft);
+  font-size: 10px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.bitmap-limit-actions button:hover {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.bitmap-limit-actions .bitmap-limit-confirm {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: #fff;
+}
+
+.bitmap-limit-actions .bitmap-limit-confirm:hover {
+  color: #fff;
+  opacity: 0.9;
 }
 
 .bitmap-error {

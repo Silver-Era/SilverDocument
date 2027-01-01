@@ -2,19 +2,25 @@ import { describe, expect, it } from "vitest";
 import {
   BITMAP_CELL_WIDTH,
   BITMAP_ROW_HEIGHT,
+  bitmap_block_special_rows,
   bitmap_get_bit,
   build_block_occupancy_rows,
+  clamp_placement_move_to_limit,
+  clamp_placement_resize_to_limit,
   create_empty_bitmap_layout,
   create_special_placement,
   find_free_bitmap_placement,
+  get_bitmap_drag_limit,
   insert_special_attachment,
   layout_bitmap_text_blocks,
   list_special_placements,
   normalize_bitmap_layout,
   normalize_bitmap_text_blocks,
   remove_special_attachment,
+  set_bitmap_drag_limit,
   update_special_attachment,
   type BitmapAttachmentPlacement,
+  type BitmapDragLimit,
 } from "./bitmap_layout";
 
 // 构造测试占位
@@ -69,9 +75,13 @@ describe("bitmap_layout", () => {
         },
       ],
     });
-    expect(layout.head_id).toBe("node_a");
-    expect(layout.nodes.map((node) => node.id)).toEqual(["node_a", "node_b"]);
-    expect(layout.nodes[0].next_id).toBe("node_b");
+    expect(layout.nodes).toHaveLength(2);
+    expect(layout.head_id).toBe(layout.nodes[0].id);
+    expect(layout.nodes[0].start_row).toBe(0);
+    expect(layout.nodes[0].end_row).toBe(1);
+    expect(layout.nodes[1].start_row).toBe(4);
+    expect(layout.nodes[1].end_row).toBe(4);
+    expect(layout.nodes[0].next_id).toBe(layout.nodes[1].id);
     expect(layout.nodes[1].next_id).toBeNull();
     const occupancy = build_block_occupancy_rows(layout, "block_1", 160);
     expect(occupancy.get(0)?.has(0)).toBe(true);
@@ -232,5 +242,163 @@ describe("bitmap_layout", () => {
     const left_cells = new Set(left.lines.map((line) => `${line.row}:${line.col}`));
     for (const line of right.lines)
       expect(left_cells.has(`${line.row}:${line.col}`)).toBe(false);
+  });
+
+  it("规范化忽略陈旧位图行并清除空节点", () => {
+    const stale_row = "f".repeat(40);
+    const layout = normalize_bitmap_layout({
+      columns: 160,
+      nodes: [
+        {
+          id: "stale",
+          block_id: "b1",
+          start_row: 0,
+          end_row: 2,
+          rows: [stale_row, stale_row, stale_row],
+          attachments: [make_placement("a", 1, 0, 1, 2)],
+        },
+        {
+          id: "empty",
+          block_id: "b1",
+          start_row: 5,
+          end_row: 6,
+          rows: [stale_row, stale_row],
+          attachments: [],
+        },
+      ],
+    });
+    expect(layout.nodes).toHaveLength(1);
+    expect(layout.nodes[0].start_row).toBe(1);
+    expect(layout.nodes[0].end_row).toBe(1);
+    expect(layout.nodes[0].rows).toHaveLength(1);
+    expect(bitmap_get_bit(layout.nodes[0].rows[0], 0)).toBe(true);
+    expect(bitmap_get_bit(layout.nodes[0].rows[0], 1)).toBe(true);
+    expect(bitmap_get_bit(layout.nodes[0].rows[0], 2)).toBe(false);
+    expect(bitmap_get_bit(layout.nodes[0].rows[0], 100)).toBe(false);
+    expect([...bitmap_block_special_rows(layout, "b1")]).toEqual([1]);
+  });
+
+  it("相邻或间隔普通行不合并位图且不被特殊化", () => {
+    let layout = create_empty_bitmap_layout();
+    layout = insert_special_attachment(layout, "block_1", make_placement("a", 0, 0, 2, 6)).layout;
+    // 相邻但不重叠行范围的附件保持独立节点
+    const adjacent = insert_special_attachment(layout, "block_1", make_placement("b", 2, 0, 2, 6));
+    expect(adjacent.merged_count).toBe(0);
+    expect(adjacent.layout.nodes).toHaveLength(2);
+    expect([...bitmap_block_special_rows(adjacent.layout, "block_1")]).toEqual([0, 1, 2, 3]);
+    // 两附件之间夹着的普通行不并入特殊行
+    let gap_layout = create_empty_bitmap_layout();
+    gap_layout = insert_special_attachment(gap_layout, "block_1", make_placement("a", 0, 0, 2, 6)).layout;
+    gap_layout = insert_special_attachment(gap_layout, "block_1", make_placement("b", 4, 0, 2, 6)).layout;
+    expect(gap_layout.nodes).toHaveLength(2);
+    const gap_special = bitmap_block_special_rows(gap_layout, "block_1");
+    expect([...gap_special]).toEqual([0, 1, 4, 5]);
+    const gap_occupancy = build_block_occupancy_rows(gap_layout, "block_1", 160);
+    expect(gap_occupancy.has(2)).toBe(false);
+    expect(gap_occupancy.has(3)).toBe(false);
+  });
+
+  it("不同位图块即使占用行重叠也不合并", () => {
+    let layout = create_empty_bitmap_layout();
+    layout = insert_special_attachment(layout, "block_a", make_placement("a", 0, 0, 2, 6)).layout;
+    const second = insert_special_attachment(layout, "block_b", make_placement("b", 0, 0, 2, 6));
+    expect(second.merged_count).toBe(0);
+    expect(second.layout.nodes).toHaveLength(2);
+    expect(new Set(second.layout.nodes.map((node) => node.block_id))).toEqual(
+      new Set(["block_a", "block_b"]),
+    );
+    expect(second.layout.nodes.every((node) => node.attachments.length === 1)).toBe(true);
+  });
+
+  it("附件移动或删除后旧占用行自动回收并清理拖拽限制框", () => {
+    let layout = create_empty_bitmap_layout();
+    layout = insert_special_attachment(layout, "block_1", make_placement("a", 0, 0, 2, 6)).layout;
+    layout = set_bitmap_drag_limit(layout, "block_1", {
+      enabled: true,
+      min_row: 0,
+      max_row: 4,
+      min_col: 0,
+      max_col: 20,
+    });
+    expect(get_bitmap_drag_limit(layout, "block_1")?.max_row).toBe(4);
+    // 移动附件到新行后旧行标记必须取消，位图仅覆盖新占用行
+    layout = update_special_attachment(layout, "a", make_placement("a", 4, 0, 2, 6));
+    expect(layout.nodes).toHaveLength(1);
+    expect(layout.nodes[0].start_row).toBe(4);
+    expect(layout.nodes[0].end_row).toBe(5);
+    expect(layout.nodes[0].rows).toHaveLength(2);
+    expect([...bitmap_block_special_rows(layout, "block_1")]).toEqual([4, 5]);
+    expect(build_block_occupancy_rows(layout, "block_1", 160).has(0)).toBe(false);
+    expect(get_bitmap_drag_limit(layout, "block_1")?.enabled).toBe(true);
+    // 删除最后附件后节点、位图与限制框一并回收
+    layout = remove_special_attachment(layout, "a");
+    expect(layout.nodes).toHaveLength(0);
+    expect(layout.head_id).toBeNull();
+    expect(get_bitmap_drag_limit(layout, "block_1")).toBeNull();
+    expect(bitmap_block_special_rows(layout, "block_1").size).toBe(0);
+  });
+
+  it("拖拽限制框约束附件移动与等比例缩放", () => {
+    const layout = create_empty_bitmap_layout();
+    const limit: BitmapDragLimit = {
+      enabled: true,
+      min_row: 1,
+      max_row: 6,
+      min_col: 10,
+      max_col: 60,
+    };
+    const placement = make_placement("a", 0, 0, 2, 10);
+    const moved = clamp_placement_move_to_limit({ ...placement, row: 0, col: 0 }, limit, 160);
+    expect(moved.row).toBe(1);
+    expect(moved.col).toBe(10);
+    const moved_far = clamp_placement_move_to_limit({ ...placement, row: 5, col: 55 }, limit, 160);
+    // 起始行最大 = max_row - rows + 1，起始列最大 = max_col - cols + 1
+    expect(moved_far.row).toBe(5);
+    expect(moved_far.col).toBe(51);
+    // 禁用时不限制移动
+    const disabled = clamp_placement_move_to_limit(
+      { ...placement, row: 9, col: 100 },
+      { ...limit, enabled: false },
+      160,
+    );
+    expect(disabled.row).toBe(9);
+    expect(disabled.col).toBe(100);
+    // 缩放超出限制框时保持原比例缩小并留在框内
+    const big = {
+      ...placement,
+      rows: 10,
+      cols: 80,
+      width_px: 320,
+      height_px: 270,
+      base_width_px: 320,
+      base_height_px: 270,
+    };
+    const resized = clamp_placement_resize_to_limit(big, limit, layout);
+    expect(resized.cols).toBeLessThanOrEqual(51);
+    expect(resized.rows).toBeLessThanOrEqual(6);
+    expect(resized.row).toBeGreaterThanOrEqual(limit.min_row);
+    expect(resized.row + resized.rows - 1).toBeLessThanOrEqual(limit.max_row);
+    expect(resized.col).toBeGreaterThanOrEqual(limit.min_col);
+    expect(resized.col + resized.cols - 1).toBeLessThanOrEqual(limit.max_col);
+    expect(resized.width_px / resized.height_px).toBeCloseTo(320 / 270, 5);
+  });
+
+  it("文字排版不扩展到非特殊行", () => {
+    let layout = create_empty_bitmap_layout();
+    layout = insert_special_attachment(layout, "block_1", make_placement("a", 0, 20, 1, 10)).layout;
+    const result = layout_bitmap_text_blocks(
+      layout,
+      "block_1",
+      [{ id: "t", start_row: 0, start_col: 0, text: "一二三四五六七八九十一二三四五六七八九十" }],
+      40,
+      () => 2,
+    );
+    const block = result.blocks[0];
+    expect(block.lines.length).toBeGreaterThan(0);
+    for (const line of block.lines)
+      expect(line.row).toBe(0);
+    // 第 0 行可用列 0..19 共 20 列（每字符 2 列，最多 10 字）
+    expect(block.lines[0].text.length).toBe(10);
+    expect(result.used_rows).toBe(1);
   });
 });

@@ -76,19 +76,6 @@ export default function BitmapMixedReadOnly({
 
   const scale = Math.max(0.2, Math.min(2, stage_width / Math.max(1, expected_width)));
   const bitmap_rows = bitmap_block_row_count(layout, block_id);
-  // 阅读态按文字块行数粗略估算高度（文字块使用原生换行，容器允许纵向溢出）
-  const text_rows = text_blocks.reduce((max_row, block) => {
-    const text_columns = Math.max(
-      4,
-      Math.floor(readonly_column_width(layout, block_id, block, columns, cell_width) / cell_width),
-    );
-    const chars = Array.from(block.text);
-    const lines = Math.max(1, Math.ceil(chars.length / Math.max(1, text_columns * 0.8)));
-    return Math.max(max_row, block.start_row + lines);
-  }, 0);
-  const content_rows = Math.max(bitmap_rows, text_rows, 1);
-  const canvas_height = content_rows * row_height
-    + (layout.nodes.length === 0 && text_blocks.length === 0 ? 0 : row_height);
   const placements = useMemo(
     () =>
       layout.nodes
@@ -96,6 +83,10 @@ export default function BitmapMixedReadOnly({
         .flatMap((node) => node.attachments),
     [layout, block_id],
   );
+  // 阅读态高度仅由特殊附件占用的特殊行决定，不添加额外空行，也不随文字高度扩张
+  const canvas_height = placements.length === 0 && text_blocks.length === 0
+    ? 0
+    : Math.max(bitmap_rows, 1) * row_height;
 
   return (
     <div className="bitmap-mixed-block" data-bitmap-readonly="true">

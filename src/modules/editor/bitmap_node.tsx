@@ -13,15 +13,21 @@ import VideoPlayer from "../../shared/components/VideoPlayer";
 import {
   BITMAP_ROW_HEIGHT,
   bitmap_block_row_count,
+  bitmap_block_special_rows,
+  clamp_placement_move_to_limit,
+  clamp_placement_resize_to_limit,
   clamp_text_block_position,
   create_bitmap_id,
+  get_bitmap_drag_limit,
   normalize_bitmap_text_blocks,
   remove_special_attachment,
   row_free_segments,
   build_block_occupancy_rows,
+  set_bitmap_drag_limit,
   update_special_attachment,
   type BitmapAttachmentPlacement,
   type BitmapDocumentLayout,
+  type BitmapDragLimit,
   type BitmapTextBlock,
 } from "./bitmap_layout";
 import {
@@ -75,21 +81,21 @@ function BitmapEditableTextBlock({
   left_px,
   top_px,
   width_px,
+  max_height_px,
   row_height,
   auto_focus,
   on_change,
   on_blur,
-  on_height,
 }: {
   block: BitmapTextBlock;
   left_px: number;
   top_px: number;
   width_px: number;
+  max_height_px: number;
   row_height: number;
   auto_focus: boolean;
   on_change: (block_id: string, text: string) => void;
   on_blur: (block_id: string, text: string) => void;
-  on_height: (block_id: string, height: number) => void;
 }) {
   const element_ref = useRef<HTMLTextAreaElement | null>(null);
   const focused_ref = useRef(false);
@@ -102,10 +108,11 @@ function BitmapEditableTextBlock({
     if (!element)
       return;
     element.style.height = "auto";
-    const next_height = Math.max(row_height, element.scrollHeight);
+    const content_height = Math.max(row_height, element.scrollHeight);
+    const next_height = Math.min(Math.max(row_height, max_height_px), content_height);
     element.style.height = `${next_height}px`;
-    on_height(block.id, next_height);
-  }, [block.id, row_height, on_height]);
+    element.style.overflowY = content_height > next_height ? "auto" : "hidden";
+  }, [row_height, max_height_px]);
 
   // 外部文本变化（非聚焦与非法组合输入期间）同步到原生 textarea
   useEffect(() => {
@@ -197,6 +204,7 @@ function BitmapEditableTextBlock({
         width: `${width_px}px`,
         minHeight: `${row_height}px`,
         height: `${row_height}px`,
+        maxHeight: `${Math.max(row_height, max_height_px)}px`,
         lineHeight: `${row_height}px`,
         fontSize: "15px",
       }}
@@ -236,7 +244,7 @@ function BitmapEditableTextBlock({
 }
 
 // 特殊附件位图混排块视图（视觉上融入普通编辑器，不显示任何位图区域框/标记）
-function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: NodeViewProps) {
+function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getPos }: NodeViewProps) {
   const layout = use_bitmap_layout(editor);
   const block_id = typeof node.attrs.block_id === "string" ? node.attrs.block_id : "";
   const text_blocks = useMemo(
@@ -259,7 +267,8 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
   // 拖拽预览与错误提示
   const [preview_placement, set_preview_placement] = useState<BitmapAttachmentPlacement | null>(null);
   const [error_text, set_error_text] = useState<string | null>(null);
-  const [block_heights, set_block_heights] = useState<Record<string, number>>({});
+  const [limit_panel_open, set_limit_panel_open] = useState(false);
+  const [limit_draft, set_limit_draft] = useState<BitmapDragLimit | null>(null);
   const drag_session_ref = useRef<PlacementDragSession | null>(null);
 
   // 当前位图块包含的附件占位
@@ -298,13 +307,19 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
 
   const scale = Math.max(0.2, Math.min(2, stage_width / Math.max(1, expected_width)));
   const bitmap_rows = bitmap_block_row_count(layout, block_id);
-  // 根据文字块实际高度与位图占用行计算整体高度
-  const text_rows = text_blocks.reduce((max_row, block) => {
-    const height = block_heights[block.id] ?? row_height;
-    return Math.max(max_row, block.start_row + Math.ceil(height / row_height));
-  }, 0);
-  const content_rows = Math.max(bitmap_rows, text_rows, 1);
-  const canvas_height = content_rows * row_height + (placements.length === 0 && text_blocks.length === 0 ? 0 : row_height);
+  const special_rows = useMemo(
+    () => bitmap_block_special_rows(layout, block_id, columns),
+    [layout, block_id, columns],
+  );
+  const drag_limit = useMemo(
+    () => get_bitmap_drag_limit(layout, block_id),
+    [layout, block_id],
+  );
+  // 仅由当前特殊附件占用的特殊行决定位图范围，不添加额外空行，也不随文字高度扩张
+  const content_rows = Math.max(bitmap_rows, 1);
+  const canvas_height = placements.length === 0 && text_blocks.length === 0
+    ? 0
+    : content_rows * row_height;
   const stage_height = canvas_height * scale;
 
   // 更新文字块列表到节点属性
@@ -324,7 +339,7 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
     [editor],
   );
 
-  // 按等比例尺寸生成占位（宽度/高度保持原比例，占用行列由位图网格向上取整）
+  // 按等比例尺寸生成占位（宽度/高度保持原比例，占用行列由位图网格向上取整），并受拖拽限制框约束
   function sized_placement(
     base: BitmapAttachmentPlacement,
     width_px: number,
@@ -340,7 +355,7 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
     const rows = Math.max(1, Math.ceil(safe_height / row_height));
     const max_col = Math.max(0, columns - cols);
     const clamped_col = Math.max(0, Math.min(max_col, Math.floor(col)));
-    return {
+    const next: BitmapAttachmentPlacement = {
       ...base,
       row: Math.max(0, Math.floor(row)),
       col: clamped_col,
@@ -353,9 +368,10 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
       scale_percent: Math.round((safe_width / Math.max(1, base_width)) * 10000) / 100,
       special: true,
     };
+    return clamp_placement_resize_to_limit(next, drag_limit, layout);
   }
 
-  // 仅移动附件位置，不改变其尺寸与比例
+  // 仅移动附件位置，不改变其尺寸与比例；受拖拽限制框约束
   function moved_placement(
     base: BitmapAttachmentPlacement,
     x_px: number,
@@ -364,7 +380,7 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
     const max_col = Math.max(0, columns - base.cols);
     const col = Math.max(0, Math.min(max_col, Math.floor(x_px / cell_width)));
     const row = Math.max(0, Math.floor(y_px / row_height));
-    return {
+    const next: BitmapAttachmentPlacement = {
       ...base,
       row,
       col,
@@ -376,6 +392,7 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
         ?? Math.round((base.width_px / Math.max(1, base.base_width_px || base.width_px)) * 10000) / 100,
       special: true,
     };
+    return clamp_placement_move_to_limit(next, drag_limit, columns);
   }
 
   // 获取逻辑坐标相对舞台的像素值
@@ -390,17 +407,20 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
     };
   }
 
-  // 点击空白区域：以普通光标位置创建文字填充起始行（可自由缩进）
+  // 点击空白区域：仅在特殊附件占用的特殊行内创建文字块（禁止光标拓宽特殊行）
   function handle_stage_pointer_down(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0)
       return;
     const target = event.target as HTMLElement;
-    if (target.closest("button, input, textarea, select, a, video, [data-bitmap-attachment], [data-bitmap-sizebar]"))
+    if (target.closest("button, input, textarea, select, a, video, [data-bitmap-attachment], [data-bitmap-drag-handle], [data-bitmap-limit-panel]"))
+      return;
+    const point = logical_pointer(event);
+    const row = Math.max(0, Math.floor(point.y / row_height));
+    // 非特殊行不创建文字块，也不扩展位图块高度/特殊行范围
+    if (!special_rows.has(row))
       return;
     // 阻止默认鼠标按下行为抢走即将创建的文字块焦点
     event.preventDefault();
-    const point = logical_pointer(event);
-    const row = Math.max(0, Math.floor(point.y / row_height));
     const col = Math.max(0, Math.min(columns - 1, Math.floor(point.x / cell_width)));
     const block: BitmapTextBlock = clamp_text_block_position(
       { id: create_bitmap_id("text"), start_row: row, start_col: col, text: "" },
@@ -430,14 +450,48 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
     handle_text_change(block_id_target, value);
   }
 
-  // 文字块高度回调
-  const handle_text_height = useCallback((block_id_target: string, height: number) => {
-    set_block_heights((previous) =>
-      previous[block_id_target] === height
-        ? previous
-        : { ...previous, [block_id_target]: height },
-    );
-  }, []);
+  // 从起始行起连续特殊行能容纳的最大文字高度（文字不得扩展特殊行范围）
+  function max_text_height_from(start_row: number): number {
+    let count = 0;
+    while (special_rows.has(start_row + count))
+      count += 1;
+    return Math.max(1, count) * row_height;
+  }
+
+  // 打开拖拽限制框设置面板，默认覆盖当前位图范围
+  function open_limit_panel() {
+    const base: BitmapDragLimit = drag_limit ?? {
+      enabled: true,
+      min_row: 0,
+      max_row: Math.max(0, bitmap_rows - 1),
+      min_col: 0,
+      max_col: columns - 1,
+    };
+    set_limit_draft({ ...base });
+    set_limit_panel_open(true);
+  }
+
+  // 更新拖拽限制框草稿字段
+  function update_limit_draft(patch: Partial<BitmapDragLimit>) {
+    set_limit_draft((previous) => (previous ? { ...previous, ...patch } : previous));
+  }
+
+  // 应用拖拽限制框
+  function apply_limit_panel() {
+    if (!limit_draft)
+      return;
+    const current_layout = get_editor_bitmap_layout(editor);
+    commit_layout(set_bitmap_drag_limit(current_layout, block_id, limit_draft));
+    set_limit_panel_open(false);
+  }
+
+  // 清除拖拽限制框
+  function clear_limit_panel() {
+    const current_layout = get_editor_bitmap_layout(editor);
+    commit_layout(set_bitmap_drag_limit(current_layout, block_id, null));
+    set_limit_draft(null);
+    set_limit_panel_open(false);
+  }
 
   // 开始拖拽附件：使用 window 级指针监听，避免节点视图重渲染导致事件丢失
   function start_placement_drag(
@@ -516,10 +570,42 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
     set_preview_placement(placement);
   }
 
-  // 移除特殊附件位图占位
+  // 移除特殊附件位图占位（位图随占用行自动回收）
   function handle_remove_placement(placement: BitmapAttachmentPlacement) {
     const current_layout = get_editor_bitmap_layout(editor);
-    commit_layout(remove_special_attachment(current_layout, placement.uid));
+    const next_layout = remove_special_attachment(current_layout, placement.uid);
+    const remaining = next_layout.nodes.reduce(
+      (count, bitmap_node) =>
+        !block_id || !bitmap_node.block_id || bitmap_node.block_id === block_id
+          ? count + bitmap_node.attachments.length
+          : count,
+      0,
+    );
+    if (remaining > 0) {
+      commit_layout(next_layout);
+      return;
+    }
+    // 位图块内已无特殊附件：残留文字按顺序还原为普通段落并删除空位图块
+    const paragraphs = [...text_blocks_ref.current]
+      .sort((left, right) => left.start_row - right.start_row || left.start_col - right.start_col)
+      .map((block) => block.text.trim())
+      .filter((text) => text !== "")
+      .map((text) => ({ type: "paragraph", content: [{ type: "text", text }] }));
+    set_editor_bitmap_layout(editor, next_layout, true);
+    if (paragraphs.length === 0) {
+      deleteNode();
+      return;
+    }
+    const pos = getPos();
+    if (typeof pos !== "number") {
+      deleteNode();
+      return;
+    }
+    editor
+      .chain()
+      .focus()
+      .insertContentAt({ from: pos, to: pos + node.nodeSize }, paragraphs)
+      .run();
   }
 
   // 重命名特殊附件（支持仅当前引用或全部引用）
@@ -614,6 +700,19 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
               transform: `scale(${scale})`,
             }}
           >
+            {drag_limit?.enabled && (
+              <div
+                className="bitmap-drag-limit-box"
+                data-bitmap-drag-limit-box="true"
+                title="特殊附件拖拽限制框"
+                style={{
+                  left: `${drag_limit.min_col * cell_width}px`,
+                  top: `${drag_limit.min_row * row_height}px`,
+                  width: `${Math.max(1, drag_limit.max_col - drag_limit.min_col + 1) * cell_width}px`,
+                  height: `${Math.max(1, drag_limit.max_row - drag_limit.min_row + 1) * row_height}px`,
+                }}
+              />
+            )}
             {text_blocks.map((block) => {
               const width_px = text_block_column_width(
                 layout,
@@ -629,11 +728,11 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
                   left_px={block.start_col * cell_width}
                   top_px={block.start_row * row_height}
                   width_px={width_px}
+                  max_height_px={max_text_height_from(block.start_row)}
                   row_height={row_height}
                   auto_focus={auto_focus_block_id === block.id}
                   on_change={handle_text_change}
                   on_blur={handle_text_blur}
-                  on_height={handle_text_height}
                 />
               );
             })}
@@ -658,73 +757,151 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
                   onPointerDown={(event) => {
                     event.stopPropagation();
                     const target = event.target as HTMLElement;
-                    if (target.closest("button, input, textarea, select, a, video, .video-player, .bitmap-attachment-resize, .bitmap-attachment-sizebar"))
+                    if (target.closest("button, input, textarea, select, a, video, .video-player, .bitmap-attachment-resize, .bitmap-attachment-head"))
                       return;
                     start_placement_drag(event, placement, "move");
                   }}
                 >
-                  <div
-                    className="bitmap-attachment-head"
-                    data-bitmap-drag-handle="true"
-                    title="按住拖拽附件（占用位图任意位置）"
-                    onPointerDown={(event) => start_placement_drag(event, placement, "move")}
-                  >
-                    <span className="bitmap-attachment-grip">⋮⋮</span>
-                    <span className="bitmap-attachment-name" title={placement.name}>
-                      {placement.name}
-                    </span>
-                    <input
-                      key={`${placement.uid}-${percent_text}`}
-                      type="number"
-                      className="bitmap-attachment-percent"
-                      aria-label="附件缩放百分比"
-                      title="直接输入百分比调整附件大小比例（100 为原始大小）"
-                      min={1}
-                      step="any"
-                      defaultValue={percent_text}
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onMouseDown={(event) => event.stopPropagation()}
-                      onClick={(event) => event.stopPropagation()}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") {
-                          event.preventDefault();
-                          handle_scale_percent(placement, event.currentTarget.value);
-                          event.currentTarget.blur();
-                        }
-                      }}
-                      onBlur={(event) => {
-                        const value = event.currentTarget.value;
-                        if (Math.abs(Number(value) - percent) > 0.0001)
-                          handle_scale_percent(placement, value);
-                      }}
-                    />
-                    <span className="bitmap-attachment-percent-unit">%</span>
-                    <button
-                      type="button"
-                      className="bitmap-attachment-tool"
-                      title="重命名附件"
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onMouseDown={(event) => event.stopPropagation()}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void handle_rename_placement(placement);
-                      }}
+                  <div className="bitmap-attachment-head">
+                    <div
+                      className="bitmap-attachment-title"
+                      data-bitmap-drag-handle="true"
+                      title="按住拖拽附件（占用位图任意位置）"
+                      onPointerDown={(event) => start_placement_drag(event, placement, "move")}
                     >
-                      改
-                    </button>
-                    <button
-                      type="button"
-                      className="bitmap-attachment-tool"
-                      title="移除附件"
+                      <span className="bitmap-attachment-grip">⋮⋮</span>
+                      <span className="bitmap-attachment-name" title={placement.name}>
+                        {placement.name}
+                      </span>
+                      <button
+                        type="button"
+                        className="bitmap-attachment-tool"
+                        title="重命名附件"
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onMouseDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void handle_rename_placement(placement);
+                        }}
+                      >
+                        改
+                      </button>
+                      <button
+                        type="button"
+                        className="bitmap-attachment-tool"
+                        title="移除附件"
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onMouseDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          handle_remove_placement(placement);
+                        }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                    <div
+                      className="bitmap-attachment-controls"
                       onPointerDown={(event) => event.stopPropagation()}
-                      onMouseDown={(event) => event.stopPropagation()}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        handle_remove_placement(placement);
-                      }}
                     >
-                      ×
-                    </button>
+                      <span
+                        className="bitmap-attachment-field"
+                        title="直接输入百分比调整附件大小比例（100 为原始大小）"
+                      >
+                        <input
+                          key={`${placement.uid}-${percent_text}`}
+                          type="number"
+                          className="bitmap-attachment-percent"
+                          aria-label="附件缩放百分比"
+                          min={1}
+                          step="any"
+                          defaultValue={percent_text}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onMouseDown={(event) => event.stopPropagation()}
+                          onClick={(event) => event.stopPropagation()}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              handle_scale_percent(placement, event.currentTarget.value);
+                              event.currentTarget.blur();
+                            }
+                          }}
+                          onBlur={(event) => {
+                            const value = event.currentTarget.value;
+                            if (Math.abs(Number(value) - percent) > 0.0001)
+                              handle_scale_percent(placement, value);
+                          }}
+                        />
+                        <span className="bitmap-attachment-unit">%</span>
+                      </span>
+                      <span
+                        className="bitmap-attachment-field"
+                        title="直接输入像素宽度（保持原比例）"
+                      >
+                        <input
+                          key={`${placement.uid}-width-${Math.round(placement.width_px * 100) / 100}`}
+                          type="number"
+                          className="bitmap-attachment-width-input"
+                          aria-label="自定义附件宽度"
+                          min={1}
+                          step="any"
+                          defaultValue={String(Math.round(placement.width_px * 100) / 100)}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onMouseDown={(event) => event.stopPropagation()}
+                          onClick={(event) => event.stopPropagation()}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              handle_width_px(placement, event.currentTarget.value);
+                              event.currentTarget.blur();
+                            }
+                          }}
+                          onBlur={(event) => {
+                            if (Math.abs(Number(event.currentTarget.value) - placement.width_px) > 0.05)
+                              handle_width_px(placement, event.currentTarget.value);
+                          }}
+                        />
+                        <span className="bitmap-attachment-unit">px</span>
+                      </span>
+                      <span className="bitmap-attachment-steps">
+                        <button
+                          type="button"
+                          className="bitmap-attachment-tool"
+                          title="缩小附件（1%）"
+                          onMouseDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            handle_scale_step(placement, -1);
+                          }}
+                        >
+                          −
+                        </button>
+                        <button
+                          type="button"
+                          className="bitmap-attachment-tool"
+                          title="放大附件（1%）"
+                          onMouseDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            handle_scale_step(placement, 1);
+                          }}
+                        >
+                          ＋
+                        </button>
+                        <button
+                          type="button"
+                          className="bitmap-attachment-tool"
+                          title="恢复原始比例（100%）"
+                          onMouseDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            handle_scale_percent(placement, "100");
+                          }}
+                        >
+                          1:1
+                        </button>
+                      </span>
+                    </div>
                   </div>
                   <div className="bitmap-attachment-body">
                     {placement.kind === "image" && (
@@ -733,70 +910,6 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
                     {placement.kind === "video" && (
                       <VideoPlayer className="bitmap-attachment-video" src={url} />
                     )}
-                  </div>
-                  <div
-                    className="bitmap-attachment-sizebar"
-                    onPointerDown={(event) => event.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      title="缩小附件（1%）"
-                      onMouseDown={(event) => event.stopPropagation()}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        handle_scale_step(placement, -1);
-                      }}
-                    >
-                      −
-                    </button>
-                    <button
-                      type="button"
-                      title="放大附件（1%）"
-                      onMouseDown={(event) => event.stopPropagation()}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        handle_scale_step(placement, 1);
-                      }}
-                    >
-                      ＋
-                    </button>
-                    <button
-                      type="button"
-                      title="恢复原始比例（100%）"
-                      onMouseDown={(event) => event.stopPropagation()}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        handle_scale_percent(placement, "100");
-                      }}
-                    >
-                      1:1
-                    </button>
-                    <span className="bitmap-attachment-width">
-                      <input
-                        key={`${placement.uid}-width-${Math.round(placement.width_px * 100) / 100}`}
-                        type="number"
-                        className="bitmap-attachment-width-input"
-                        aria-label="自定义附件宽度"
-                        title="直接输入像素宽度（保持原比例）"
-                        min={1}
-                        step="any"
-                        defaultValue={String(Math.round(placement.width_px * 100) / 100)}
-                        onMouseDown={(event) => event.stopPropagation()}
-                        onClick={(event) => event.stopPropagation()}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter") {
-                            event.preventDefault();
-                            handle_width_px(placement, event.currentTarget.value);
-                            event.currentTarget.blur();
-                          }
-                        }}
-                        onBlur={(event) => {
-                          if (Math.abs(Number(event.currentTarget.value) - placement.width_px) > 0.05)
-                            handle_width_px(placement, event.currentTarget.value);
-                        }}
-                      />
-                      <span>px</span>
-                    </span>
                   </div>
                   <span
                     className="bitmap-attachment-resize"
@@ -810,6 +923,115 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
           </div>
         </div>
       </div>
+      {placements.length > 0 && (
+        <div
+          className="bitmap-block-tools"
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <button
+            type="button"
+            className="bitmap-block-tool"
+            title="设置特殊附件拖拽限制框，限定可拖拽范围"
+            data-bitmap-limit-toggle="true"
+            onClick={() => {
+              if (limit_panel_open) {
+                set_limit_panel_open(false);
+                return;
+              }
+              open_limit_panel();
+            }}
+          >
+            拖拽范围
+          </button>
+        </div>
+      )}
+      {placements.length > 0 && limit_panel_open && limit_draft && (
+        <div
+          className="bitmap-limit-panel"
+          data-bitmap-limit-panel="true"
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <label className="bitmap-limit-enable">
+            <input
+              type="checkbox"
+              checked={limit_draft.enabled}
+              onChange={(event) => update_limit_draft({ enabled: event.target.checked })}
+            />
+            启用拖拽限制框
+          </label>
+          <div className="bitmap-limit-grid">
+            <label>
+              最小行
+              <input
+                type="number"
+                min={0}
+                step={1}
+                value={limit_draft.min_row}
+                onChange={(event) =>
+                  update_limit_draft({
+                    min_row: Math.max(0, Math.floor(Number(event.target.value) || 0)),
+                  })
+                }
+              />
+            </label>
+            <label>
+              最大行
+              <input
+                type="number"
+                min={0}
+                step={1}
+                value={limit_draft.max_row}
+                onChange={(event) =>
+                  update_limit_draft({
+                    max_row: Math.max(0, Math.floor(Number(event.target.value) || 0)),
+                  })
+                }
+              />
+            </label>
+            <label>
+              最小列
+              <input
+                type="number"
+                min={0}
+                max={columns - 1}
+                step={1}
+                value={limit_draft.min_col}
+                onChange={(event) =>
+                  update_limit_draft({
+                    min_col: Math.max(0, Math.floor(Number(event.target.value) || 0)),
+                  })
+                }
+              />
+            </label>
+            <label>
+              最大列
+              <input
+                type="number"
+                min={0}
+                max={columns - 1}
+                step={1}
+                value={limit_draft.max_col}
+                onChange={(event) =>
+                  update_limit_draft({
+                    max_col: Math.max(0, Math.floor(Number(event.target.value) || 0)),
+                  })
+                }
+              />
+            </label>
+          </div>
+          <div className="bitmap-limit-actions">
+            <button type="button" className="bitmap-limit-confirm" onClick={apply_limit_panel}>
+              应用
+            </button>
+            <button type="button" onClick={clear_limit_panel}>
+              清除
+            </button>
+            <button type="button" onClick={() => set_limit_panel_open(false)}>
+              取消
+            </button>
+          </div>
+        </div>
+      )}
       {error_text && <p className="bitmap-error">{error_text}</p>}
       {placements.length === 0 && text_blocks.length === 0 && (
         <button

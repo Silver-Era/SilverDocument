@@ -99,7 +99,7 @@
 }
 
 .attachment-width-input {
-  width: 58px;
+  width: 72px;
   padding: 0 3px;
   border: 1px solid var(--color-border);
   border-radius: 3px;
@@ -107,9 +107,13 @@
   color: var(--color-ink);
   font-family: "Cascadia Code", Consolas, monospace;
   font-size: 10px;
+  font-variant-numeric: tabular-nums;
   line-height: 1.5;
   text-align: right;
   outline: none;
+  box-sizing: border-box;
+  appearance: textfield;
+  -moz-appearance: textfield;
 }
 
 .attachment-width-input:focus {
@@ -181,10 +185,11 @@
 .attachment-name {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.4;
 }
 
 .attachment-scale-controls {
@@ -227,19 +232,30 @@
 }
 
 .attachment-scale-input {
-  width: 46px;
+  width: 60px;
   height: 18px;
-  padding: 0 2px;
+  padding: 0 3px;
   border: 1px solid var(--color-border);
   border-radius: 3px;
   background: #fff;
   color: var(--color-ink);
   font-family: "Cascadia Code", Consolas, monospace;
   font-size: 10px;
+  font-variant-numeric: tabular-nums;
   line-height: 16px;
   text-align: right;
   outline: none;
   box-sizing: border-box;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.attachment-scale-input::-webkit-inner-spin-button,
+.attachment-scale-input::-webkit-outer-spin-button,
+.attachment-width-input::-webkit-inner-spin-button,
+.attachment-width-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .attachment-scale-input:focus {
@@ -298,7 +314,7 @@
 
 .attachment-caption {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
   min-width: 0;
   margin-top: 3px;
@@ -310,9 +326,9 @@
 .attachment-caption-name {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .attachment-caption-meta {

@@ -53,6 +53,15 @@ export interface BitmapNode {
   attachments: BitmapAttachmentPlacement[];
 }
 
+// 位图块级拖拽限制框（位图格坐标，含边界）
+export interface BitmapDragLimit {
+  enabled: boolean;
+  min_row: number;
+  max_row: number;
+  min_col: number;
+  max_col: number;
+}
+
 // 文档级位图链表布局
 export interface BitmapDocumentLayout {
   version: 1;
@@ -61,6 +70,7 @@ export interface BitmapDocumentLayout {
   columns: number;
   head_id: string | null;
   nodes: BitmapNode[];
+  drag_limits?: Record<string, BitmapDragLimit>;
 }
 
 // 排好版的单行文字
@@ -107,6 +117,7 @@ export function create_empty_bitmap_layout(): BitmapDocumentLayout {
     columns: BITMAP_DEFAULT_COLUMNS,
     head_id: null,
     nodes: [],
+    drag_limits: {},
   };
 }
 
@@ -164,65 +175,121 @@ function normalize_placement(raw: unknown): BitmapAttachmentPlacement | null {
   };
 }
 
-// 规范化位图行（十六进制位图字符串）
-function normalize_bitmap_rows(raw: unknown, row_count: number, cols: number): string[] {
-  const expected_length = Math.max(1, Math.ceil(cols / 4));
-  const source = Array.isArray(raw) ? raw : [];
-  const rows: string[] = [];
-  for (let index = 0; index < row_count; index += 1) {
-    const item = source[index];
-    if (typeof item !== "string") {
-      rows.push("0".repeat(expected_length));
+// 规范化拖拽限制框映射（只保留仍存在特殊附件的位图块）
+function normalize_drag_limits(
+  raw: unknown,
+  columns: number,
+  active_block_ids: Set<string>,
+): Record<string, BitmapDragLimit> {
+  const result: Record<string, BitmapDragLimit> = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+    return result;
+  for (const [block_id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!block_id || !active_block_ids.has(block_id))
       continue;
-    }
-    const normalized = item.toLowerCase().replace(/[^0-9a-f]/g, "").slice(0, expected_length);
-    rows.push(normalized.padEnd(expected_length, "0"));
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      continue;
+    const record = value as Record<string, unknown>;
+    const min_row = Math.max(0, to_non_negative_int(record.min_row, 0));
+    const max_row = Math.max(min_row, to_non_negative_int(record.max_row, min_row));
+    const min_col = Math.min(columns - 1, Math.max(0, to_non_negative_int(record.min_col, 0)));
+    const max_col = Math.min(columns - 1, Math.max(min_col, to_non_negative_int(record.max_col, min_col)));
+    result[block_id] = {
+      enabled: Boolean(record.enabled),
+      min_row,
+      max_row,
+      min_col,
+      max_col,
+    };
   }
-  return rows;
+  return result;
 }
 
-// 规范化单个位图节点
-function normalize_node(raw: unknown): BitmapNode | null {
-  if (!raw || typeof raw !== "object")
-    return null;
-  const record = raw as Record<string, unknown>;
-  if (typeof record.id !== "string" || !record.id)
-    return null;
-  const attachments = Array.isArray(record.attachments)
-    ? record.attachments
-        .map((item) => normalize_placement(item))
-        .filter((item): item is BitmapAttachmentPlacement => Boolean(item))
-    : [];
-  let start_row = to_non_negative_int(record.start_row, 0);
-  let end_row = to_non_negative_int(record.end_row, start_row);
-  if (attachments.length > 0) {
-    start_row = Math.min(start_row, ...attachments.map((item) => item.row));
-    end_row = Math.max(
-      end_row,
-      ...attachments.map((item) => item.row + Math.max(1, item.rows) - 1),
-    );
+// 将附件占位按位图块分组，并仅合并特殊行有重叠的占位为同一节点
+function group_placements_into_nodes(
+  entries: { block_id: string; placement: BitmapAttachmentPlacement }[],
+  columns: number,
+): BitmapNode[] {
+  const groups = new Map<string, BitmapAttachmentPlacement[]>();
+  for (const entry of entries) {
+    const list = groups.get(entry.block_id) ?? [];
+    list.push(entry.placement);
+    groups.set(entry.block_id, list);
   }
-  if (end_row < start_row)
-    end_row = start_row;
-  const columns = Math.max(BITMAP_DEFAULT_COLUMNS, to_non_negative_int(record.cols, BITMAP_DEFAULT_COLUMNS));
-  const raw_rows = Array.isArray(record.rows) ? record.rows : [];
-  // 若存在附件占位，按附件实际占位重建位图行（保证保存数据与占位一致）
-  const rows = attachments.length > 0
-    ? build_rows_for_placements(attachments, start_row, end_row, columns)
-    : normalize_bitmap_rows(raw_rows, end_row - start_row + 1, columns);
+  const nodes: BitmapNode[] = [];
+  for (const [block_id, placements] of groups.entries()) {
+    const sorted = [...placements].sort(
+      (left, right) =>
+        left.row - right.row ||
+        left.col - right.col ||
+        left.uid.localeCompare(right.uid),
+    );
+    let current: BitmapAttachmentPlacement[] = [];
+    let current_end = -1;
+    const flush = () => {
+      if (current.length === 0)
+        return;
+      const start_row = Math.min(...current.map((item) => item.row));
+      const end_row = Math.max(
+        ...current.map((item) => item.row + Math.max(1, item.rows) - 1),
+      );
+      nodes.push({
+        id: `bitmap_${block_id || "block"}_${start_row}_${end_row}`,
+        next_id: null,
+        block_id,
+        start_row,
+        end_row,
+        cols: columns,
+        rows: build_rows_for_placements(current, start_row, end_row, columns),
+        attachments: current.map((item) => ({ ...item })),
+      });
+    };
+    for (const placement of sorted) {
+      const start = placement.row;
+      const end = placement.row + Math.max(1, placement.rows) - 1;
+      // 只有占用行真正重叠才合并；相邻或间隔的普通行不并入同一特殊位图
+      if (current.length > 0 && start <= current_end) {
+        current.push(placement);
+        current_end = Math.max(current_end, end);
+      } else {
+        flush();
+        current = [placement];
+        current_end = end;
+      }
+    }
+    flush();
+  }
+  nodes.sort(
+    (left, right) =>
+      left.start_row - right.start_row ||
+      left.block_id.localeCompare(right.block_id) ||
+      left.id.localeCompare(right.id),
+  );
+  return nodes;
+}
+
+// 由占位重建全部位图节点链表（自动剔除空行/陈旧占用并保留有效拖拽限制）
+function rebuild_layout_from_entries(
+  layout: BitmapDocumentLayout,
+  entries: { block_id: string; placement: BitmapAttachmentPlacement }[],
+): BitmapDocumentLayout {
+  const nodes = group_placements_into_nodes(entries, layout.columns);
+  const relinked = relink_nodes(nodes);
+  const active_blocks = new Set(nodes.map((node) => node.block_id));
+  const drag_limits: Record<string, BitmapDragLimit> = {};
+  for (const [block_id, limit] of Object.entries(layout.drag_limits ?? {})) {
+    if (active_blocks.has(block_id))
+      drag_limits[block_id] = limit;
+  }
   return {
-    id: record.id,
-    next_id: typeof record.next_id === "string" && record.next_id ? record.next_id : null,
-    block_id: typeof record.block_id === "string" ? record.block_id : "",
-    start_row,
-    end_row,
-    cols: columns,
-    rows,
-    attachments,
+    ...layout,
+    head_id: relinked.head_id,
+    nodes: relinked.nodes,
+    drag_limits,
   };
 }
 
-// 规范化文档位图布局
+// 规范化文档位图布局：只由当前附件占位推导特殊行与位图链表
 export function normalize_bitmap_layout(raw: unknown): BitmapDocumentLayout {
   const base = create_empty_bitmap_layout();
   if (!raw || typeof raw !== "object")
@@ -232,23 +299,37 @@ export function normalize_bitmap_layout(raw: unknown): BitmapDocumentLayout {
     16,
     to_non_negative_int(record.columns, BITMAP_DEFAULT_COLUMNS),
   );
-  const nodes = Array.isArray(record.nodes)
-    ? record.nodes.map((item) => normalize_node(item)).filter((item): item is BitmapNode => Boolean(item))
-    : [];
-  for (let index = 0; index < nodes.length; index += 1) {
-    const node = nodes[index];
-    node.cols = columns;
-    node.next_id = index + 1 < nodes.length ? nodes[index + 1].id : null;
-    if (node.rows.length !== node.end_row - node.start_row + 1)
-      node.rows = normalize_bitmap_rows(node.rows, node.end_row - node.start_row + 1, columns);
+  const entries: { block_id: string; placement: BitmapAttachmentPlacement }[] = [];
+  if (Array.isArray(record.nodes)) {
+    for (const item of record.nodes) {
+      if (!item || typeof item !== "object")
+        continue;
+      const node = item as Record<string, unknown>;
+      const block_id = typeof node.block_id === "string" ? node.block_id : "";
+      const attachments = Array.isArray(node.attachments) ? node.attachments : [];
+      for (const raw_placement of attachments) {
+        const placement = normalize_placement(raw_placement);
+        if (!placement)
+          continue;
+        entries.push({
+          block_id,
+          placement: normalize_placement_grid(placement, columns),
+        });
+      }
+    }
   }
+  const nodes = group_placements_into_nodes(entries, columns);
+  const relinked = relink_nodes(nodes);
+  const active_block_ids = new Set(nodes.map((node) => node.block_id));
+  const drag_limits = normalize_drag_limits(record.drag_limits, columns, active_block_ids);
   return {
     version: 1,
     cell_width: Math.max(1, Number(record.cell_width) || BITMAP_CELL_WIDTH),
     row_height: Math.max(1, Number(record.row_height) || BITMAP_ROW_HEIGHT),
     columns,
-    head_id: nodes[0]?.id ?? null,
-    nodes,
+    head_id: relinked.head_id,
+    nodes: relinked.nodes,
+    drag_limits,
   };
 }
 
@@ -421,7 +502,7 @@ export function create_special_placement(input: {
   );
 }
 
-// 重新计算节点位图（由节点内所有附件占位合并）
+// 重新计算节点位图（严格由节点内当前附件占位推导，不保留陈旧占用行）
 export function rebuild_bitmap_node(
   node: BitmapNode,
   columns: number,
@@ -503,7 +584,7 @@ export function build_block_occupancy_rows(
 ): Map<number, Set<number>> {
   const result = new Map<number, Set<number>>();
   for (const node of layout.nodes) {
-    if (block_id && node.block_id && node.block_id !== block_id)
+    if (block_id && node.block_id !== block_id)
       continue;
     for (let offset = 0; offset < node.rows.length; offset += 1) {
       const row_index = node.start_row + offset;
@@ -519,123 +600,165 @@ export function build_block_occupancy_rows(
   return result;
 }
 
-// 节点行范围是否与目标行范围重叠
+// 行范围是否重叠（仅用于判断特殊行重叠，不跨越普通空行合并）
 function row_ranges_overlap(a_start: number, a_end: number, b_start: number, b_end: number): boolean {
   return a_start <= b_end && b_start <= a_end;
 }
 
-// 合并两个重叠位图节点（保留 first 的节点 ID，合并占用与附件）
-function merge_bitmap_nodes(first: BitmapNode, second: BitmapNode, columns: number): BitmapNode {
-  const attachments = [...first.attachments, ...second.attachments];
-  const base: BitmapNode = {
-    ...first,
-    start_row: Math.min(first.start_row, second.start_row),
-    end_row: Math.max(first.end_row, second.end_row),
-    attachments,
-    cols: columns,
-  };
-  const rebuilt = rebuild_bitmap_node(base, columns);
-  // 将两者原始位图按行或合并（保留历史位图信息，避免仅依赖附件重算）
-  const start_row = Math.min(first.start_row, second.start_row);
-  const end_row = Math.max(first.end_row, second.end_row);
-  const rows: string[] = [];
-  for (let row = start_row; row <= end_row; row += 1) {
-    const first_row = row >= first.start_row && row <= first.end_row
-      ? first.rows[row - first.start_row]
-      : create_empty_row(columns);
-    const second_row = row >= second.start_row && row <= second.end_row
-      ? second.rows[row - second.start_row]
-      : create_empty_row(columns);
-    const merged = merge_bitmap_rows(first_row, second_row, columns);
-    const rebuilt_row = row >= rebuilt.start_row && row <= rebuilt.end_row
-      ? rebuilt.rows[row - rebuilt.start_row]
-      : create_empty_row(columns);
-    rows.push(merge_bitmap_rows(merged, rebuilt_row, columns));
+// 读取区块内全部占位条目
+function layout_placement_entries(
+  layout: BitmapDocumentLayout,
+): { block_id: string; placement: BitmapAttachmentPlacement }[] {
+  const entries: { block_id: string; placement: BitmapAttachmentPlacement }[] = [];
+  for (const node of layout.nodes) {
+    for (const placement of node.attachments)
+      entries.push({ block_id: node.block_id, placement: { ...placement } });
   }
-  return { ...rebuilt, start_row, end_row, rows };
+  return entries;
 }
 
-// 向链表插入新特殊附件：扫描全链表，重叠则合并并持续检查直到无重叠
+// 向链表插入新特殊附件：仅与同一位图块且特殊行有重叠的节点合并；空行不位图化
 export function insert_special_attachment(
   layout: BitmapDocumentLayout,
   block_id: string,
   raw_placement: BitmapAttachmentPlacement,
 ): { layout: BitmapDocumentLayout; node_id: string; merged_count: number } {
-  const columns = layout.columns;
+  const normalized = normalize_bitmap_layout(layout);
+  const columns = normalized.columns;
   const placement = normalize_placement_grid(raw_placement, columns);
-  const new_node: BitmapNode = {
-    id: create_bitmap_id("bitmap"),
-    next_id: null,
-    block_id,
-    start_row: placement.row,
-    end_row: placement.row + placement.rows - 1,
-    cols: columns,
-    rows: build_rows_for_placements([placement], placement.row, placement.row + placement.rows - 1, columns),
-    attachments: [placement],
-  };
-  let merged_node = new_node;
-  let merged_count = 0;
-  let remaining = layout.nodes.map((node) => ({ ...node }));
-  let changed = true;
-  while (changed) {
-    changed = false;
-    const hit_index = remaining.findIndex((node) =>
-      row_ranges_overlap(merged_node.start_row, merged_node.end_row, node.start_row, node.end_row),
-    );
-    if (hit_index >= 0) {
-      const [hit] = remaining.splice(hit_index, 1);
-      merged_node = merge_bitmap_nodes(merged_node, hit, columns);
-      // 合并后归属目标块
-      merged_node.block_id = block_id;
-      merged_count += 1;
-      changed = true;
-    }
-  }
-  remaining.push(merged_node);
-  // 按起始行排序后重建链表
-  remaining.sort((left, right) => left.start_row - right.start_row || left.id.localeCompare(right.id));
-  const relinked = relink_nodes(remaining);
-  return {
-    layout: { ...layout, head_id: relinked.head_id, nodes: relinked.nodes },
-    node_id: merged_node.id,
-    merged_count,
-  };
+  const placement_end = placement.row + placement.rows - 1;
+  const merged_count = normalized.nodes.filter(
+    (node) =>
+      node.block_id === block_id &&
+      row_ranges_overlap(node.start_row, node.end_row, placement.row, placement_end),
+  ).length;
+  const entries = layout_placement_entries(normalized);
+  entries.push({ block_id, placement });
+  const next_layout = rebuild_layout_from_entries(normalized, entries);
+  const node_id = next_layout.nodes.find(
+    (node) => node.block_id === block_id && node.attachments.some((item) => item.uid === placement.uid),
+  )?.id ?? "";
+  return { layout: next_layout, node_id, merged_count };
 }
 
-// 从布局中移除指定特殊附件占位（空节点从链表移除）
+// 从布局中移除指定特殊附件占位（旧占用行随重算自动回收，空节点移除）
 export function remove_special_attachment(
   layout: BitmapDocumentLayout,
   uid: string,
 ): BitmapDocumentLayout {
-  const columns = layout.columns;
-  const nodes: BitmapNode[] = [];
-  for (const node of layout.nodes) {
-    if (!node.attachments.some((item) => item.uid === uid)) {
-      nodes.push({ ...node });
-      continue;
-    }
-    const attachments = node.attachments.filter((item) => item.uid !== uid);
-    if (attachments.length === 0)
-      continue;
-    nodes.push(rebuild_bitmap_node({ ...node, attachments }, columns));
-  }
-  const relinked = relink_nodes(nodes);
-  return { ...layout, head_id: relinked.head_id, nodes: relinked.nodes };
+  const normalized = normalize_bitmap_layout(layout);
+  const entries = layout_placement_entries(normalized).filter(
+    (entry) => entry.placement.uid !== uid,
+  );
+  return rebuild_layout_from_entries(normalized, entries);
 }
 
-// 更新指定附件的占位（拖拽/缩放后重新扫描合并）
+// 更新指定附件的占位（拖拽/缩放后重新推导特殊行并仅合并重叠位图）
 export function update_special_attachment(
   layout: BitmapDocumentLayout,
   uid: string,
   next_placement: BitmapAttachmentPlacement,
 ): BitmapDocumentLayout {
-  const existing = layout.nodes.flatMap((node) => node.attachments).find((item) => item.uid === uid);
-  const block_id = existing
-    ? layout.nodes.find((node) => node.attachments.some((item) => item.uid === uid))?.block_id ?? ""
-    : "";
-  const removed = remove_special_attachment(layout, uid);
-  const inserted = insert_special_attachment(removed, block_id, { ...next_placement, uid });
-  return inserted.layout;
+  const normalized = normalize_bitmap_layout(layout);
+  const columns = normalized.columns;
+  const existing_entry = layout_placement_entries(normalized).find(
+    (entry) => entry.placement.uid === uid,
+  );
+  const block_id = existing_entry?.block_id ?? "";
+  const entries = layout_placement_entries(normalized).filter(
+    (entry) => entry.placement.uid !== uid,
+  );
+  entries.push({
+    block_id,
+    placement: normalize_placement_grid({ ...next_placement, uid }, columns),
+  });
+  return rebuild_layout_from_entries(normalized, entries);
+}
+
+// 读取位图块拖拽限制框
+export function get_bitmap_drag_limit(
+  layout: BitmapDocumentLayout,
+  block_id: string,
+): BitmapDragLimit | null {
+  const limit = layout.drag_limits?.[block_id];
+  return limit ? { ...limit } : null;
+}
+
+// 设置/清除位图块拖拽限制框
+export function set_bitmap_drag_limit(
+  layout: BitmapDocumentLayout,
+  block_id: string,
+  limit: BitmapDragLimit | null,
+): BitmapDocumentLayout {
+  const next_limits = { ...(layout.drag_limits ?? {}) };
+  if (limit) {
+    const min_row = Math.max(0, Math.floor(limit.min_row));
+    const max_row = Math.max(min_row, Math.floor(limit.max_row));
+    const min_col = Math.min(layout.columns - 1, Math.max(0, Math.floor(limit.min_col)));
+    const max_col = Math.min(layout.columns - 1, Math.max(min_col, Math.floor(limit.max_col)));
+    next_limits[block_id] = {
+      enabled: Boolean(limit.enabled),
+      min_row,
+      max_row,
+      min_col,
+      max_col,
+    };
+  } else {
+    delete next_limits[block_id];
+  }
+  return { ...layout, drag_limits: next_limits };
+}
+
+// 拖拽限制框：仅约束位置（保持附件尺寸不变）
+export function clamp_placement_move_to_limit(
+  placement: BitmapAttachmentPlacement,
+  limit: BitmapDragLimit | null,
+  columns: number,
+): BitmapAttachmentPlacement {
+  const base = normalize_placement_grid(placement, columns);
+  if (!limit?.enabled)
+    return base;
+  const max_start_row = Math.max(limit.min_row, limit.max_row - base.rows + 1);
+  const max_start_col = Math.max(limit.min_col, limit.max_col - base.cols + 1);
+  return {
+    ...base,
+    row: Math.max(limit.min_row, Math.min(max_start_row, base.row)),
+    col: Math.max(limit.min_col, Math.min(max_start_col, base.col)),
+  };
+}
+
+// 拖拽限制框：缩放时将附件限制在框内并保持等比例、位置不越界
+export function clamp_placement_resize_to_limit(
+  placement: BitmapAttachmentPlacement,
+  limit: BitmapDragLimit | null,
+  layout: BitmapDocumentLayout,
+): BitmapAttachmentPlacement {
+  const columns = layout.columns;
+  let next = normalize_placement_grid(placement, columns);
+  if (!limit?.enabled)
+    return next;
+  const max_cols = Math.max(1, limit.max_col - limit.min_col + 1);
+  const max_rows = Math.max(1, limit.max_row - limit.min_row + 1);
+  if (next.cols > max_cols || next.rows > max_rows) {
+    const width_limit = max_cols * (layout.cell_width || BITMAP_CELL_WIDTH);
+    const height_limit = max_rows * (layout.row_height || BITMAP_ROW_HEIGHT);
+    const ratio = Math.min(
+      1,
+      width_limit / Math.max(1, next.width_px),
+      height_limit / Math.max(1, next.height_px),
+    );
+    const width_px = Math.max(1, next.width_px * ratio);
+    const height_px = Math.max(1, next.height_px * ratio);
+    next = {
+      ...next,
+      width_px,
+      height_px,
+      cols: Math.max(1, Math.min(max_cols, Math.ceil(width_px / (layout.cell_width || BITMAP_CELL_WIDTH)))),
+      rows: Math.max(1, Math.min(max_rows, Math.ceil(height_px / (layout.row_height || BITMAP_ROW_HEIGHT)))),
+      scale_percent: Math.round((width_px / Math.max(1, next.base_width_px)) * 10000) / 100,
+    };
+  }
+  return clamp_placement_move_to_limit(next, limit, columns);
 }
 
 // 查找附件所在节点
@@ -664,15 +787,33 @@ export function list_special_placements(layout: BitmapDocumentLayout): BitmapAtt
   return layout.nodes.flatMap((node) => node.attachments);
 }
 
-// 计算位图块最大行数（含未覆盖行）
+// 计算位图块最大占用行号 + 1
 export function bitmap_block_row_count(layout: BitmapDocumentLayout, block_id: string): number {
   let max_row = -1;
   for (const node of layout.nodes) {
-    if (block_id && node.block_id && node.block_id !== block_id)
+    if (block_id && node.block_id !== block_id)
       continue;
     max_row = Math.max(max_row, node.end_row);
   }
   return max_row + 1;
+}
+
+// 位图块当前真正被特殊附件占用的特殊行集合（不含相邻空行/普通行）
+export function bitmap_block_special_rows(
+  layout: BitmapDocumentLayout,
+  block_id: string,
+  columns = layout.columns,
+): Set<number> {
+  const rows = new Set<number>();
+  for (const node of layout.nodes) {
+    if (block_id && node.block_id !== block_id)
+      continue;
+    for (let offset = 0; offset < node.rows.length; offset += 1) {
+      if (row_occupied_cells(node.rows[offset], columns).size > 0)
+        rows.add(node.start_row + offset);
+    }
+  }
+  return rows;
 }
 
 // 测量文本宽度的回调（返回列数）
@@ -758,6 +899,8 @@ export function layout_bitmap_text_blocks(
   const measure_cols: MeasureTextColumns = measure
     ?? ((text: string) => estimate_text_columns(text, layout.cell_width));
   const occupancy = build_block_occupancy_rows(layout, block_id, columns);
+  // 仅当前被特殊附件占用的行才是特殊行；文字不得扩充到相邻普通行
+  const special_rows = new Set<number>(occupancy.keys());
   // 复制占用集合用于分配文字单元格
   const working = new Map<number, Set<number>>();
   for (const [row, cells] of occupancy.entries())
@@ -785,6 +928,8 @@ export function layout_bitmap_text_blocks(
     const lane_col = Math.max(0, Math.min(columns - 1, Math.floor(block.start_col)));
     // 空文字块也记录起始行，供界面显示标记
     while (index < characters.length) {
+      if (!special_rows.has(row))
+        break;
       // 跳过换行符
       if (characters[index] === "\n") {
         index += 1;
