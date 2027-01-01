@@ -1,30 +1,22 @@
-/* 特殊附件位图混排块 */
+/* 特殊附件混排块：视觉上完全融入正文，不显示任何区域边框/网格/起始行标记 */
 .bitmap-mixed-block {
+  position: relative;
   display: block;
-  margin: 8px 0;
-  padding: 6px;
-  border: 1px dashed var(--color-border);
-  border-radius: var(--radius-md);
-  background: #fff;
-  cursor: default;
-}
-
-.bitmap-mixed-block-selected {
-  border-color: var(--color-accent);
-  box-shadow: 0 0 0 2px var(--color-accent-soft);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: text;
 }
 
 .bitmap-stage-wrapper {
   position: relative;
   width: 100%;
-  overflow: hidden;
-  border-radius: var(--radius-sm);
-  background: #fff;
+  overflow: visible;
 }
 
 .bitmap-stage {
   position: relative;
-  overflow: hidden;
 }
 
 .bitmap-canvas {
@@ -32,60 +24,27 @@
   top: 0;
   left: 0;
   transform-origin: top left;
-  background-image:
-    repeating-linear-gradient(
-      to bottom,
-      rgba(79, 107, 134, 0.05) 0,
-      rgba(79, 107, 134, 0.05) 1px,
-      transparent 1px,
-      transparent 27px
-    );
+  cursor: text;
 }
 
-/* 位图中排版的文字行 */
-.bitmap-text-line {
+/* 原生可编辑文字块：无边框无背景，与普通正文外观一致 */
+.bitmap-text-block {
   position: absolute;
-  max-width: none;
+  z-index: 2;
   color: var(--color-ink);
   font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
-  white-space: pre;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: transparent;
+  border: 0;
+  outline: none;
+  padding: 0;
+  margin: 0;
   cursor: text;
-  user-select: text;
+  overflow-wrap: anywhere;
 }
 
-.bitmap-text-line-active {
-  background: var(--color-accent-soft);
-  border-radius: 2px;
-}
-
-/* 文字起始行标记 */
-.bitmap-text-marker {
-  position: absolute;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 6;
-  color: var(--color-accent);
-  font-size: 12px;
-  line-height: 1;
-  cursor: grab;
-  user-select: none;
-  touch-action: none;
-  background: rgba(255, 255, 255, 0.82);
-  border: 1px solid var(--color-border);
-  border-radius: 4px;
-  box-sizing: border-box;
-  opacity: 0.82;
-}
-
-.bitmap-text-marker:hover,
-.bitmap-text-marker-active {
-  opacity: 1;
-  border-color: var(--color-accent);
-  background: var(--color-accent-soft);
-}
-
-/* 位图中的特殊附件卡片 */
+/* 位图中的特殊附件卡片（保持与普通附件卡片接近的外观） */
 .bitmap-attachment-card {
   position: absolute;
   z-index: 4;
@@ -95,7 +54,7 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: #fff;
-  box-shadow: 0 2px 8px rgba(20, 30, 45, 0.12);
+  box-shadow: 0 1px 4px rgba(20, 30, 45, 0.1);
   box-sizing: border-box;
 }
 
@@ -105,7 +64,7 @@
   flex-shrink: 0;
   gap: 3px;
   height: 20px;
-  padding: 0 4px;
+  padding: 0 3px;
   background: rgba(248, 246, 241, 0.96);
   border-bottom: 1px solid var(--color-border);
   color: var(--color-ink-soft);
@@ -128,6 +87,33 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.bitmap-attachment-percent {
+  flex-shrink: 0;
+  width: 40px;
+  height: 16px;
+  padding: 0 2px;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  background: #fff;
+  color: var(--color-ink);
+  font-family: inherit;
+  font-size: 10px;
+  line-height: 14px;
+  text-align: right;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.bitmap-attachment-percent:focus {
+  border-color: var(--color-accent);
+}
+
+.bitmap-attachment-percent-unit {
+  flex-shrink: 0;
+  color: var(--color-muted);
+  font-size: 10px;
 }
 
 .bitmap-attachment-tool {
@@ -183,79 +169,36 @@
   background:
     linear-gradient(135deg, transparent 46%, var(--color-accent) 46%, var(--color-accent) 54%, transparent 54%),
     linear-gradient(135deg, transparent 66%, var(--color-accent) 66%, var(--color-accent) 74%, transparent 74%);
-  opacity: 0.75;
+  opacity: 0.7;
 }
 
-/* 激活文字块编辑区 */
-.bitmap-text-editor {
-  margin-top: 6px;
-  padding: 6px 8px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-paper);
-}
-
-.bitmap-text-editor-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 4px;
-  color: var(--color-ink-soft);
-  font-size: 11px;
-}
-
-.bitmap-text-editor-button,
-.bitmap-hint-button {
-  padding: 1px 6px;
-  border: 1px solid var(--color-border);
-  border-radius: 4px;
-  background: #fff;
-  color: var(--color-muted);
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.bitmap-text-editor-button:hover,
-.bitmap-hint-button:hover {
-  border-color: var(--color-accent);
-  color: var(--color-accent);
-}
-
-.bitmap-text-editor-input {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  padding: 5px 7px;
-  border: 1px solid var(--color-border);
-  border-radius: 4px;
-  background: #fff;
-  color: var(--color-ink);
-  font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
-  font-size: 13px;
-  line-height: 1.6;
-  resize: vertical;
-  outline: none;
-}
-
-.bitmap-text-editor-input:focus {
-  border-color: var(--color-accent);
-  box-shadow: 0 0 0 2px var(--color-accent-soft);
-}
-
-.bitmap-hint {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
-  color: var(--color-muted);
-  font-size: 10px;
-  line-height: 1.5;
+.bitmap-attachment-resize:hover {
+  opacity: 1;
 }
 
 .bitmap-error {
   margin: 4px 0 0;
   color: #a54545;
   font-size: 11px;
+}
+
+.bitmap-empty-delete {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 6;
+  padding: 0 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.8);
+  color: var(--color-muted);
+  font-size: 10px;
+  line-height: 16px;
+  cursor: pointer;
+  opacity: 0.6;
+}
+
+.bitmap-empty-delete:hover {
+  opacity: 1;
+  color: #a54545;
 }

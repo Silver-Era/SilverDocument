@@ -26,6 +26,10 @@ export interface BitmapAttachmentPlacement {
   cols: number;
   width_px: number;
   height_px: number;
+  // 100% 基准宽高与当前缩放百分比（支持直接输入数值调整比例）
+  base_width_px?: number;
+  base_height_px?: number;
+  scale_percent?: number;
 }
 
 // 文字填充起始行与文字块
@@ -128,6 +132,13 @@ function normalize_placement(raw: unknown): BitmapAttachmentPlacement | null {
     : kind === "video" ? "video/mp4" : "image/*";
   const rows = Math.max(1, to_non_negative_int(record.rows, 1));
   const cols = Math.max(1, to_non_negative_int(record.cols, 1));
+  const width_px = Math.max(1, Number(record.width_px) || cols * BITMAP_CELL_WIDTH);
+  const height_px = Math.max(1, Number(record.height_px) || rows * BITMAP_ROW_HEIGHT);
+  const base_width_px = Math.max(1, Number(record.base_width_px) || width_px);
+  const base_height_px = Math.max(1, Number(record.base_height_px) || height_px);
+  const scale_percent = Number.isFinite(Number(record.scale_percent)) && Number(record.scale_percent) > 0
+    ? Math.round(Number(record.scale_percent) * 100) / 100
+    : Math.round((width_px / base_width_px) * 10000) / 100;
   return {
     uid: typeof record.uid === "string" && record.uid
       ? record.uid
@@ -143,8 +154,11 @@ function normalize_placement(raw: unknown): BitmapAttachmentPlacement | null {
     col: to_non_negative_int(record.col, 0),
     rows,
     cols,
-    width_px: Math.max(1, Number(record.width_px) || cols * BITMAP_CELL_WIDTH),
-    height_px: Math.max(1, Number(record.height_px) || rows * BITMAP_ROW_HEIGHT),
+    width_px,
+    height_px,
+    base_width_px,
+    base_height_px,
+    scale_percent,
   };
 }
 
@@ -415,6 +429,9 @@ export function create_special_placement(input: {
       cols,
       width_px: cols * BITMAP_CELL_WIDTH,
       height_px: rows * BITMAP_ROW_HEIGHT,
+      base_width_px: cols * BITMAP_CELL_WIDTH,
+      base_height_px: rows * BITMAP_ROW_HEIGHT,
+      scale_percent: 100,
     },
     columns,
   );

@@ -183,6 +183,15 @@ function AttachmentView({ editor, node, deleteNode, updateAttributes, selected }
     flash_size_badge();
   }
 
+  // 直接输入百分比设置缩放比例
+  function apply_scale_percent(raw_value: string) {
+    const percent = Number(raw_value);
+    if (!Number.isFinite(percent) || percent <= 0)
+      return;
+    updateAttributes({ scale: sanitize_scale(percent / 100) });
+    flash_size_badge();
+  }
+
   // 重置缩放比例
   function reset_scale() {
     updateAttributes({ scale: 1 });
@@ -308,12 +317,29 @@ function AttachmentView({ editor, node, deleteNode, updateAttributes, selected }
             >
               −
             </button>
-            <span
-              className="attachment-scale-value"
-              title={`当前占用尺寸：${size_text} · 缩放 ${display_percent}%`}
-            >
-              {display_percent}%
-            </span>
+            <input
+              key={`${attrs.hash}-${display_percent}`}
+              type="number"
+              className="attachment-scale-input"
+              aria-label="附件缩放百分比"
+              title={`当前占用尺寸：${size_text} · 可直接输入百分比调整大小比例`}
+              min={1}
+              step="any"
+              defaultValue={String(display_percent)}
+              onMouseDown={(event) => event.stopPropagation()}
+              onClick={(event) => event.stopPropagation()}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  apply_scale_percent(event.currentTarget.value);
+                  event.currentTarget.blur();
+                }
+              }}
+              onBlur={(event) => {
+                if (Math.abs(Number(event.currentTarget.value) - display_percent) > 0.0001)
+                  apply_scale_percent(event.currentTarget.value);
+              }}
+            />
             <button
               type="button"
               className="attachment-tool"

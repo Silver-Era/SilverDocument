@@ -283,6 +283,26 @@
   text-align: center;
 }
 
+.attachment-scale-input {
+  width: 46px;
+  height: 18px;
+  padding: 0 2px;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  background: #fff;
+  color: var(--color-ink);
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: right;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.attachment-scale-input:focus {
+  border-color: var(--color-accent);
+}
+
 .attachment-delete {
   flex-shrink: 0;
   padding: 0 5px;

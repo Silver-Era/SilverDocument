@@ -74,6 +74,20 @@ describe("bitmap_layout", () => {
     expect(occupancy.get(4)?.has(2)).toBe(true);
     expect(normalize_bitmap_layout(null).nodes).toEqual([]);
     expect(normalize_bitmap_text_blocks([{ id: "t1", start_row: 1, start_col: 3, text: "hi" }])[0].text).toBe("hi");
+    // 旧数据缺失缩放字段时按 100% 与当前宽高补齐，手动百分比保留
+    const scaled = normalize_bitmap_layout({
+      columns: 160,
+      head_id: "n1",
+      nodes: [{
+        id: "n1",
+        block_id: "b1",
+        start_row: 0,
+        end_row: 0,
+        attachments: [{ ...make_placement("s", 0, 0, 1, 10), width_px: 60, scale_percent: 150, base_width_px: 40 }],
+      }],
+    });
+    expect(scaled.nodes[0].attachments[0].scale_percent).toBe(150);
+    expect(scaled.nodes[0].attachments[0].base_width_px).toBe(40);
   });
 
   it("不重叠附件作为独立位图节点加入链表", () => {
@@ -147,6 +161,9 @@ describe("bitmap_layout", () => {
     expect(first.special).toBe(true);
     expect(first.cols).toBe(10);
     expect(first.rows).toBe(2);
+    expect(first.scale_percent).toBe(100);
+    expect(first.base_width_px).toBe(40);
+    expect(first.base_height_px).toBe(54);
     layout = insert_special_attachment(layout, "block_1", first).layout;
     const free = find_free_bitmap_placement(layout, "block_1", 10, 2);
     expect(free.row).toBe(0);

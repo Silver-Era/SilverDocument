@@ -4,36 +4,14 @@ import VideoPlayer from "../../shared/components/VideoPlayer";
 import {
   BITMAP_ROW_HEIGHT,
   bitmap_block_row_count,
-  layout_bitmap_text_blocks,
+  build_block_occupancy_rows,
   normalize_bitmap_layout,
   normalize_bitmap_text_blocks,
+  row_free_segments,
+  type BitmapDocumentLayout,
   type BitmapTextBlock,
 } from "./bitmap_layout";
 import "./bitmap_node.css";
-
-// 阅读态文本测量画布与字符列宽缓存
-let readonly_measure_context: CanvasRenderingContext2D | null = null;
-const readonly_measure_cache = new Map<string, number>();
-
-// 测量单字符占用列数（与编辑区字体一致）
-function measure_readonly_columns(text: string, cell_width: number): number {
-  if (typeof document === "undefined")
-    return Math.max(1, Math.ceil((text.length * 15) / Math.max(1, cell_width)));
-  if (!readonly_measure_context) {
-    const canvas = document.createElement("canvas");
-    readonly_measure_context = canvas.getContext("2d");
-  }
-  if (!readonly_measure_context)
-    return Math.max(1, Math.ceil((text.length * 15) / Math.max(1, cell_width)));
-  const key = `${cell_width}:${text}`;
-  const cached = readonly_measure_cache.get(key);
-  if (cached !== undefined)
-    return cached;
-  readonly_measure_context.font = '15px "Segoe UI", "Microsoft YaHei", system-ui, sans-serif';
-  const columns = Math.max(1, Math.ceil(readonly_measure_context.measureText(text).width / Math.max(1, cell_width)));
-  readonly_measure_cache.set(key, columns);
-  return columns;
-}
 
 interface BitmapMixedReadOnlyProps {
   layout_raw: unknown;
@@ -41,7 +19,28 @@ interface BitmapMixedReadOnlyProps {
   text_blocks_raw: unknown;
 }
 
-// 阅读窗只读位图混排视图：与编辑区共用同一份位图布局与文字避让排版
+// 计算只读文字块在起始行的可用列宽（与编辑区保持一致）
+function readonly_column_width(
+  layout: BitmapDocumentLayout,
+  block_id: string,
+  block: BitmapTextBlock,
+  columns: number,
+  cell_width: number,
+): number {
+  const occupancy = build_block_occupancy_rows(layout, block_id, columns);
+  const row_cells = occupancy.get(block.start_row) ?? new Set<number>();
+  const segments = row_free_segments(row_cells, columns);
+  const start_col = Math.max(0, Math.min(columns - 1, block.start_col));
+  const containing = segments.find((segment) => start_col >= segment.start && start_col < segment.end);
+  if (containing)
+    return Math.max(cell_width * 4, (containing.end - start_col) * cell_width);
+  const right = segments.find((segment) => segment.start >= start_col);
+  if (right)
+    return Math.max(cell_width * 4, (right.end - right.start) * cell_width);
+  return Math.max(cell_width * 4, (columns - start_col) * cell_width);
+}
+
+// 阅读窗只读位图混排视图：无可见区域框，直接按位图位置渲染附件与文字块
 export default function BitmapMixedReadOnly({
   layout_raw,
   block_id,
@@ -76,25 +75,20 @@ export default function BitmapMixedReadOnly({
   }, [expected_width]);
 
   const scale = Math.max(0.2, Math.min(2, stage_width / Math.max(1, expected_width)));
-
-  // 阅读态使用固定列宽估算字符宽度（与编辑区字体一致）
-  const text_layout = useMemo(
-    () =>
-      layout_bitmap_text_blocks(
-        layout,
-        block_id,
-        text_blocks,
-        columns,
-        (text: string) => measure_readonly_columns(text, cell_width),
-      ),
-    [layout, block_id, text_blocks, columns, cell_width],
-  );
-  const content_rows = Math.max(
-    bitmap_block_row_count(layout, block_id),
-    text_layout.used_rows,
-    2,
-  ) + 1;
-  const canvas_height = content_rows * row_height;
+  const bitmap_rows = bitmap_block_row_count(layout, block_id);
+  // 阅读态按文字块行数粗略估算高度（文字块使用原生换行，容器允许纵向溢出）
+  const text_rows = text_blocks.reduce((max_row, block) => {
+    const text_columns = Math.max(
+      4,
+      Math.floor(readonly_column_width(layout, block_id, block, columns, cell_width) / cell_width),
+    );
+    const chars = Array.from(block.text);
+    const lines = Math.max(1, Math.ceil(chars.length / Math.max(1, text_columns * 0.8)));
+    return Math.max(max_row, block.start_row + lines);
+  }, 0);
+  const content_rows = Math.max(bitmap_rows, text_rows, 1);
+  const canvas_height = content_rows * row_height
+    + (layout.nodes.length === 0 && text_blocks.length === 0 ? 0 : row_height);
   const placements = useMemo(
     () =>
       layout.nodes
@@ -104,7 +98,7 @@ export default function BitmapMixedReadOnly({
   );
 
   return (
-    <div className="bitmap-mixed-block bitmap-readonly" data-bitmap-readonly="true">
+    <div className="bitmap-mixed-block" data-bitmap-readonly="true">
       <div
         className="bitmap-stage-wrapper"
         ref={wrapper_ref}
@@ -122,23 +116,25 @@ export default function BitmapMixedReadOnly({
               transform: `scale(${scale})`,
             }}
           >
-            {text_layout.blocks.map((laid) =>
-              laid.lines.map((line, line_index) => (
+            {text_blocks.map((block) => {
+              const width_px = readonly_column_width(layout, block_id, block, columns, cell_width);
+              return (
                 <div
-                  key={`${laid.id}-${line_index}`}
-                  className="bitmap-text-line"
+                  key={block.id}
+                  className="bitmap-text-block"
                   style={{
-                    left: `${line.col * cell_width}px`,
-                    top: `${line.row * row_height}px`,
-                    height: `${row_height}px`,
+                    left: `${block.start_col * cell_width}px`,
+                    top: `${block.start_row * row_height}px`,
+                    width: `${width_px}px`,
+                    minHeight: `${row_height}px`,
                     lineHeight: `${row_height}px`,
                     fontSize: "15px",
                   }}
                 >
-                  {line.text}
+                  {block.text}
                 </div>
-              )),
-            )}
+              );
+            })}
             {placements.map((placement) => (
               <div
                 key={placement.uid}
@@ -146,8 +142,8 @@ export default function BitmapMixedReadOnly({
                 style={{
                   left: `${placement.col * cell_width}px`,
                   top: `${placement.row * row_height}px`,
-                  width: `${placement.cols * cell_width}px`,
-                  height: `${placement.rows * row_height}px`,
+                  width: `${placement.width_px}px`,
+                  height: `${placement.height_px}px`,
                 }}
               >
                 <div className="bitmap-attachment-body">
@@ -173,6 +169,3 @@ export default function BitmapMixedReadOnly({
     </div>
   );
 }
-
-// 供阅读窗访问的辅助类型导出（避免重复声明文字块结构）
-export type { BitmapTextBlock };
