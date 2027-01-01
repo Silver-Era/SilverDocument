@@ -88,6 +88,9 @@ describe("bitmap_layout", () => {
     });
     expect(scaled.nodes[0].attachments[0].scale_percent).toBe(150);
     expect(scaled.nodes[0].attachments[0].base_width_px).toBe(40);
+    // 仅按百分比等比例缩放，宽高保持基准比例
+    expect(scaled.nodes[0].attachments[0].width_px).toBe(60);
+    expect(scaled.nodes[0].attachments[0].height_px).toBeCloseTo(40.5);
   });
 
   it("不重叠附件作为独立位图节点加入链表", () => {

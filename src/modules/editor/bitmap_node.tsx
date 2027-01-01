@@ -118,20 +118,37 @@ function BitmapEditableTextBlock({
     }
   }, [block.text, adjust_height]);
 
-  // 新建文字块后自动聚焦并把光标放到末尾
+  // 新建文字块后自动聚焦并把光标放到末尾（多次重试避免被编辑器焦点抢占）
   useEffect(() => {
     if (!auto_focus)
       return;
-    const element = element_ref.current;
-    if (!element)
-      return;
-    const timer = window.setTimeout(() => {
-      element.focus();
+    let cancelled = false;
+    let attempts = 0;
+    const try_focus = () => {
+      if (cancelled)
+        return;
+      const element = element_ref.current;
+      if (!element)
+        return;
+      element.focus({ preventScroll: true });
       const end = element.value.length;
-      element.setSelectionRange(end, end);
+      try {
+        element.setSelectionRange(end, end);
+      } catch {
+        // 忽略暂不可设置选区的状态
+      }
+      if (document.activeElement !== element && attempts < 12) {
+        attempts += 1;
+        window.requestAnimationFrame(try_focus);
+        return;
+      }
       adjust_height();
-    }, 0);
-    return () => window.clearTimeout(timer);
+    };
+    const timer = window.setTimeout(try_focus, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [auto_focus, adjust_height]);
 
   useEffect(() => {
@@ -307,33 +324,56 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
     [editor],
   );
 
-  // 将像素位置与尺寸吸附为位图行列占位并同步缩放百分比
-  function snap_placement(
+  // 按等比例尺寸生成占位（宽度/高度保持原比例，占用行列由位图网格向上取整）
+  function sized_placement(
+    base: BitmapAttachmentPlacement,
+    width_px: number,
+    height_px: number,
+    row = base.row,
+    col = base.col,
+  ): BitmapAttachmentPlacement {
+    const base_width = base.base_width_px || base.width_px || width_px;
+    const base_height = base.base_height_px || base.height_px || height_px;
+    const safe_width = Math.max(1, width_px);
+    const safe_height = Math.max(1, height_px);
+    const cols = Math.max(1, Math.min(columns, Math.ceil(safe_width / cell_width)));
+    const rows = Math.max(1, Math.ceil(safe_height / row_height));
+    const max_col = Math.max(0, columns - cols);
+    const clamped_col = Math.max(0, Math.min(max_col, Math.floor(col)));
+    return {
+      ...base,
+      row: Math.max(0, Math.floor(row)),
+      col: clamped_col,
+      rows,
+      cols,
+      width_px: safe_width,
+      height_px: safe_height,
+      base_width_px: base_width,
+      base_height_px: base_height,
+      scale_percent: Math.round((safe_width / Math.max(1, base_width)) * 10000) / 100,
+      special: true,
+    };
+  }
+
+  // 仅移动附件位置，不改变其尺寸与比例
+  function moved_placement(
     base: BitmapAttachmentPlacement,
     x_px: number,
     y_px: number,
-    width_px: number,
-    height_px: number,
   ): BitmapAttachmentPlacement {
-    const cols = Math.max(1, Math.min(columns, Math.ceil(width_px / cell_width)));
-    const rows = Math.max(1, Math.ceil(height_px / row_height));
-    const max_col = Math.max(0, columns - cols);
+    const max_col = Math.max(0, columns - base.cols);
     const col = Math.max(0, Math.min(max_col, Math.floor(x_px / cell_width)));
     const row = Math.max(0, Math.floor(y_px / row_height));
-    const base_width = base.base_width_px || base.width_px || cols * cell_width;
-    const base_height = base.base_height_px || base.height_px || rows * row_height;
-    const scale_percent = Math.round((cols * cell_width / Math.max(1, base_width)) * 10000) / 100;
     return {
       ...base,
       row,
       col,
-      rows,
-      cols,
-      width_px: cols * cell_width,
-      height_px: rows * row_height,
-      base_width_px: base_width,
-      base_height_px: base_height,
-      scale_percent,
+      width_px: base.width_px,
+      height_px: base.height_px,
+      base_width_px: base.base_width_px || base.width_px,
+      base_height_px: base.base_height_px || base.height_px,
+      scale_percent: base.scale_percent
+        ?? Math.round((base.width_px / Math.max(1, base.base_width_px || base.width_px)) * 10000) / 100,
       special: true,
     };
   }
@@ -355,8 +395,10 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
     if (event.button !== 0)
       return;
     const target = event.target as HTMLElement;
-    if (target !== event.currentTarget && target.dataset.bitmapCanvas !== "true")
+    if (target.closest("button, input, textarea, select, a, video, [data-bitmap-attachment], [data-bitmap-sizebar]"))
       return;
+    // 阻止默认鼠标按下行为抢走即将创建的文字块焦点
+    event.preventDefault();
     const point = logical_pointer(event);
     const row = Math.max(0, Math.floor(point.y / row_height));
     const col = Math.max(0, Math.min(columns - 1, Math.floor(point.x / cell_width)));
@@ -423,20 +465,27 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
       const dy = (move_event.clientY - session.start_client_y) / drag_scale;
       let next: BitmapAttachmentPlacement;
       if (mode === "move") {
-        next = snap_placement(
+        next = moved_placement(
           placement,
           (placement.col * cell_width) + dx,
           (placement.row * row_height) + dy,
-          placement.width_px,
-          placement.height_px,
         );
       } else {
-        next = snap_placement(
+        // 缩放始终保持原始宽高比，禁止不等比例拉伸
+        const start_width = Math.max(1, placement.width_px);
+        const start_height = Math.max(1, placement.height_px);
+        const use_x = Math.abs(dx / start_width) >= Math.abs(dy / start_height);
+        let factor = 1 + (use_x ? dx / start_width : dy / start_height);
+        factor = Math.max(0.05, factor);
+        const max_width = Math.max(cell_width * 2, (columns - placement.col) * cell_width);
+        if (start_width * factor > max_width)
+          factor = max_width / start_width;
+        next = sized_placement(
           placement,
-          placement.col * cell_width,
-          placement.row * row_height,
-          Math.max(cell_width * 4, placement.width_px + dx),
-          Math.max(row_height, placement.height_px + dy),
+          start_width * factor,
+          start_height * factor,
+          placement.row,
+          placement.col,
         );
       }
       session.latest = next;
@@ -496,24 +545,14 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
       return;
     const base_width = placement.base_width_px || placement.width_px;
     const base_height = placement.base_height_px || placement.height_px;
-    const width_px = Math.max(cell_width * 2, base_width * percent / 100);
-    const height_px = Math.max(row_height, base_height * percent / 100);
-    const cols = Math.max(1, Math.min(columns, Math.ceil(width_px / cell_width)));
-    const rows = Math.max(1, Math.ceil(height_px / row_height));
-    const col = Math.max(0, Math.min(Math.max(0, columns - cols), placement.col));
-    const next: BitmapAttachmentPlacement = {
-      ...placement,
-      row: placement.row,
-      col,
-      rows,
-      cols,
-      width_px,
-      height_px,
-      base_width_px: base_width,
-      base_height_px: base_height,
-      scale_percent: Math.round(percent * 100) / 100,
-      special: true,
-    };
+    const next = sized_placement(
+      placement,
+      Math.max(1, base_width * percent / 100),
+      Math.max(1, base_height * percent / 100),
+      placement.row,
+      placement.col,
+    );
+    next.scale_percent = Math.round(percent * 100) / 100;
     const current_layout = get_editor_bitmap_layout(editor);
     commit_layout(update_special_attachment(current_layout, placement.uid, next));
   }
@@ -554,6 +593,7 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
       contentEditable={false}
       data-bitmap-mixed-block="true"
       data-block-id={block_id}
+      onPointerDown={handle_stage_pointer_down}
     >
       <div
         className="bitmap-stage-wrapper"
@@ -564,7 +604,6 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
           className="bitmap-stage"
           data-bitmap-stage="true"
           style={{ width: `${expected_width * scale}px`, height: `${stage_height}px` }}
-          onPointerDown={handle_stage_pointer_down}
         >
           <div
             className="bitmap-canvas"
@@ -777,6 +816,7 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode }: No
           type="button"
           className="bitmap-empty-delete"
           title="删除空位图块"
+          onPointerDown={(event) => event.stopPropagation()}
           onClick={handle_delete_empty_block}
         >
           ×

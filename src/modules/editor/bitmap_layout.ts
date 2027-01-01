@@ -130,15 +130,23 @@ function normalize_placement(raw: unknown): BitmapAttachmentPlacement | null {
   const mime = typeof record.mime === "string"
     ? record.mime
     : kind === "video" ? "video/mp4" : "image/*";
-  const rows = Math.max(1, to_non_negative_int(record.rows, 1));
-  const cols = Math.max(1, to_non_negative_int(record.cols, 1));
-  const width_px = Math.max(1, Number(record.width_px) || cols * BITMAP_CELL_WIDTH);
-  const height_px = Math.max(1, Number(record.height_px) || rows * BITMAP_ROW_HEIGHT);
+  let rows = Math.max(1, to_non_negative_int(record.rows, 1));
+  let cols = Math.max(1, to_non_negative_int(record.cols, 1));
+  let width_px = Math.max(1, Number(record.width_px) || cols * BITMAP_CELL_WIDTH);
+  let height_px = Math.max(1, Number(record.height_px) || rows * BITMAP_ROW_HEIGHT);
   const base_width_px = Math.max(1, Number(record.base_width_px) || width_px);
   const base_height_px = Math.max(1, Number(record.base_height_px) || height_px);
   const scale_percent = Number.isFinite(Number(record.scale_percent)) && Number(record.scale_percent) > 0
     ? Math.round(Number(record.scale_percent) * 100) / 100
     : Math.round((width_px / base_width_px) * 10000) / 100;
+  // 附件缩放统一保持原始宽高比：存在基准尺寸与百分比时按比例还原显示宽高
+  if ((record.base_width_px !== undefined || record.base_height_px !== undefined || record.scale_percent !== undefined)
+    && Number.isFinite(scale_percent) && scale_percent > 0) {
+    width_px = Math.max(1, base_width_px * scale_percent / 100);
+    height_px = Math.max(1, base_height_px * scale_percent / 100);
+    cols = Math.max(1, Math.ceil(width_px / BITMAP_CELL_WIDTH));
+    rows = Math.max(1, Math.ceil(height_px / BITMAP_ROW_HEIGHT));
+  }
   return {
     uid: typeof record.uid === "string" && record.uid
       ? record.uid
@@ -427,10 +435,10 @@ export function create_special_placement(input: {
       col: Math.floor(Math.max(0, input.x_px) / BITMAP_CELL_WIDTH),
       rows,
       cols,
-      width_px: cols * BITMAP_CELL_WIDTH,
-      height_px: rows * BITMAP_ROW_HEIGHT,
-      base_width_px: cols * BITMAP_CELL_WIDTH,
-      base_height_px: rows * BITMAP_ROW_HEIGHT,
+      width_px,
+      height_px,
+      base_width_px: width_px,
+      base_height_px: height_px,
       scale_percent: 100,
     },
     columns,

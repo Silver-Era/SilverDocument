@@ -112,8 +112,8 @@ export async function add_special_assets_to_layout(
       kind,
       x_px: free.col * cell_width,
       y_px: free.row * row_height,
-      width_px: cols * cell_width,
-      height_px: rows * row_height,
+      width_px: size.width,
+      height_px: size.height,
       columns,
     });
     next_layout = insert_special_attachment(next_layout, block_id, placement).layout;
