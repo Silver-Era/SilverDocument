@@ -1,0 +1,100 @@
+/* 图片应用内沉浸全屏预览遮罩 */
+.fullscreen-image-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 600;
+  display: flex;
+  flex-direction: column;
+  background: rgba(6, 10, 16, 0.94);
+  color: #e8edf3;
+  box-sizing: border-box;
+}
+
+.fullscreen-image-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: rgba(12, 18, 26, 0.72);
+  font-size: 12px;
+}
+
+.fullscreen-image-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fullscreen-image-position {
+  flex-shrink: 0;
+  color: #b9c4d0;
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 11px;
+}
+
+.fullscreen-image-close {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 4px;
+  background: transparent;
+  color: #fff;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.fullscreen-image-close:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.fullscreen-image-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  box-sizing: border-box;
+}
+
+.fullscreen-image {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: calc(100vw - 28px);
+  max-height: calc(100vh - 78px);
+  object-fit: contain;
+  border-radius: 4px;
+}
+
+.fullscreen-image-nav {
+  position: absolute;
+  top: 50%;
+  width: 38px;
+  height: 60px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 28px;
+  transform: translateY(-50%);
+  cursor: pointer;
+}
+
+.fullscreen-image-nav:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.fullscreen-image-prev {
+  left: 16px;
+}
+
+.fullscreen-image-next {
+  right: 16px;
+}

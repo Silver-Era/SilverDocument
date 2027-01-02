@@ -31,16 +31,20 @@
 
 .video-player-video {
   display: block;
+  flex: 0 0 auto;
   width: 100%;
+  min-width: 0;
   max-width: 100%;
   background: #000;
   cursor: pointer;
 }
 
 .video-player-controls {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 3px;
+  min-width: 0;
   padding: 4px 6px 5px;
   background: #10151c;
   color: #e8edf3;
@@ -66,10 +70,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 3px 4px;
+  min-width: 0;
 }
 
 .video-player-button {
+  flex-shrink: 0;
   padding: 1px 6px;
   border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 3px;
@@ -127,4 +133,38 @@
 
 .video-player-rate:focus {
   border-color: var(--color-accent);
+}
+
+/* 应用内沉浸全屏遮罩 */
+.video-fullscreen-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  background: rgba(6, 10, 16, 0.94);
+  box-sizing: border-box;
+}
+
+.video-player.video-player-fullscreen {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  background: #000;
+}
+
+.video-player-fullscreen .video-player-video {
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+}
+
+.video-player-fullscreen .video-player-controls {
+  flex-shrink: 0;
 }

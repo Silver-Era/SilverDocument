@@ -1,5 +1,6 @@
-import { createElement, useEffect, useRef, type CSSProperties, type ReactNode } from "react";
+import { createElement, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { ProseMirrorDoc } from "../../shared/ipc/types";
+import FullscreenImage from "../../shared/components/FullscreenImage";
 import VideoPlayer from "../../shared/components/VideoPlayer";
 import { build_asset_url } from "../../shared/utils/asset";
 import { highlight_code } from "../../shared/utils/code_highlight";
@@ -111,6 +112,8 @@ function render_inline(nodes: AnyNode[] | undefined, prefix: string): ReactNode[
 
 // 阅读窗内的附件展示
 function ReaderAttachment({ attrs }: { attrs?: Record<string, unknown> }) {
+  // 图片附件是否打开全屏预览
+  const [fullscreen_open, set_fullscreen_open] = useState(false);
   const hash = typeof attrs?.hash === "string" ? attrs.hash : "";
   const name = typeof attrs?.name === "string" ? attrs.name : "未命名附件";
   const mime = typeof attrs?.mime === "string" ? attrs.mime : "application/octet-stream";
@@ -126,10 +129,24 @@ function ReaderAttachment({ attrs }: { attrs?: Record<string, unknown> }) {
         <span className="reader-attachment-badge">{ext.toUpperCase() || "FILE"}</span>
         <span className="reader-attachment-name">{name}</span>
         <span className="reader-attachment-meta">{format_size(size)}</span>
+        {is_image && url && (
+          <button
+            type="button"
+            className="reader-attachment-fullscreen"
+            title="全屏查看图片"
+            data-reader-fullscreen="true"
+            onClick={() => set_fullscreen_open(true)}
+          >
+            全屏
+          </button>
+        )}
       </div>
       {is_audio && url && <audio controls src={url} preload="metadata" />}
       {is_video && url && <VideoPlayer src={url} />}
       {is_image && url && <img src={url} alt={name} />}
+      {fullscreen_open && url && (
+        <FullscreenImage src={url} name={name} on_close={() => set_fullscreen_open(false)} />
+      )}
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { parse_app_error } from "../../shared/ipc/error";
 import { document_load } from "../../shared/ipc/document";
 import type { DocumentRecord, FileChainItem } from "../../shared/ipc/types";
+import FullscreenImage from "../../shared/components/FullscreenImage";
 import VideoPlayer from "../../shared/components/VideoPlayer";
 import { build_asset_url } from "../../shared/utils/asset";
 import { format_size } from "../../shared/utils/format";
@@ -224,6 +225,8 @@ function AttachmentPreview({
   const ext = (item.asset_ext ?? "").toLowerCase();
   const name = item.asset_name ?? item.title;
   const url = hash ? build_asset_url(hash) : "";
+  // 媒体预览图片是否打开全屏遮罩
+  const [fullscreen_open, set_fullscreen_open] = useState(false);
   const is_audio = mime.startsWith("audio/");
   const is_video = mime.startsWith("video/");
   const is_image = mime.startsWith("image/");
@@ -237,8 +240,25 @@ function AttachmentPreview({
     return <audio className="reading-media-audio" controls src={url} preload="metadata" />;
   if (is_video)
     return <VideoPlayer className="reading-media-video" src={url} />;
-  if (is_image)
-    return <img className="reading-media-image" src={url} alt={name} />;
+  if (is_image) {
+    return (
+      <div className="reading-media-image-wrap">
+        <img className="reading-media-image" src={url} alt={name} />
+        <button
+          type="button"
+          className="reading-media-fullscreen"
+          title="全屏查看图片"
+          data-reading-fullscreen="true"
+          onClick={() => set_fullscreen_open(true)}
+        >
+          全屏
+        </button>
+        {fullscreen_open && (
+          <FullscreenImage src={url} name={name} on_close={() => set_fullscreen_open(false)} />
+        )}
+      </div>
+    );
+  }
   if (is_pdf && url)
     return <iframe className="reading-media-pdf" src={url} title={name} />;
   if (is_text) {

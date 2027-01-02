@@ -5,6 +5,7 @@ import {
   type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   VIDEO_PLAYBACK_RATES,
   clamp_video_time,
@@ -37,15 +38,29 @@ export default function VideoPlayer({ src, className, on_loaded_metadata }: Vide
   // 拖动进度条时使用独立预览值，避免 timeupdate 覆盖滑块位置
   const [dragging, set_dragging] = useState(false);
   const [drag_value, set_drag_value] = useState(0);
+  // 应用内沉浸全屏遮罩状态
+  const [fullscreen, set_fullscreen] = useState(false);
+  // 切换全屏导致播放器重挂载时，记录待恢复的播放时间与播放状态
+  const resume_ref = useRef<{ time: number; playing: boolean } | null>(null);
 
   // 当前实际播放倍率（长按空格时提升至 2×）
   const active_rate = boosting ? SPACE_BOOST_RATE : rate;
 
-  // 元数据加载后同步时长、倍速并通知外部
+  // 元数据加载后同步时长、倍速，并在全屏切换后恢复播放位置与播放状态
   function handle_metadata(video: HTMLVideoElement) {
     const next_duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
     set_duration(next_duration);
     video.playbackRate = active_rate;
+    const resume = resume_ref.current;
+    if (resume) {
+      resume_ref.current = null;
+      const resume_time = clamp_video_time(resume.time, next_duration);
+      video.currentTime = resume_time;
+      set_current_time(resume_time);
+      set_drag_value(resume_time);
+      if (resume.playing)
+        void video.play().catch(() => {});
+    }
     on_loaded_metadata?.(video);
   }
 
@@ -71,6 +86,32 @@ export default function VideoPlayer({ src, className, on_loaded_metadata }: Vide
     if (video)
       video.playbackRate = active_rate;
   }, [active_rate]);
+
+  // 全屏时按 Esc 退出沉浸遮罩（捕获阶段拦截，避免关闭阅读窗或编辑器菜单）
+  useEffect(() => {
+    if (!fullscreen)
+      return;
+    function handle_fullscreen_keydown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        exit_fullscreen();
+        return;
+      }
+      // 全屏时拦截左右方向键，避免触发阅读窗文件链切换
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        const target = event.target as HTMLElement | null;
+        if (target?.closest("input, select, textarea"))
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+      }
+    }
+    window.addEventListener("keydown", handle_fullscreen_keydown, true);
+    return () => window.removeEventListener("keydown", handle_fullscreen_keydown, true);
+  }, [fullscreen]);
 
   // 播放或暂停；播放结束后再次播放时从头回放
   async function toggle_play() {
@@ -148,6 +189,28 @@ export default function VideoPlayer({ src, className, on_loaded_metadata }: Vide
       video.playbackRate = boosting ? SPACE_BOOST_RATE : value;
   }
 
+  // 记录当前播放位置与播放状态，用于全屏切换重挂载后恢复
+  function capture_resume_state() {
+    const video = video_ref.current;
+    resume_ref.current = video
+      ? { time: video.currentTime, playing: !video.paused && !video.ended }
+      : null;
+  }
+
+  // 切换应用内沉浸全屏遮罩
+  function toggle_fullscreen() {
+    capture_resume_state();
+    set_boosting(false);
+    set_fullscreen((value) => !value);
+  }
+
+  // 退出全屏并恢复播放状态
+  function exit_fullscreen() {
+    capture_resume_state();
+    set_boosting(false);
+    set_fullscreen(false);
+  }
+
   // 判断空格键事件是否应由播放器接管（避开下拉、按钮与文本输入控件）
   function can_handle_space(event: ReactKeyboardEvent<HTMLDivElement>): boolean {
     const target = event.target as HTMLElement | null;
@@ -207,12 +270,13 @@ export default function VideoPlayer({ src, className, on_loaded_metadata }: Vide
   const display_time = dragging ? drag_value : current_time;
   const progress_value = duration > 0 ? Math.min(duration, Math.max(0, display_time)) : 0;
 
-  return (
+  const player = (
     <div
       ref={wrapper_ref}
-      className={`video-player${boosting ? " video-player-boosting" : ""}`}
+      className={`video-player${boosting ? " video-player-boosting" : ""}${fullscreen ? " video-player-fullscreen" : ""}`}
       data-video-player="true"
       data-video-boosting={boosting ? "true" : "false"}
+      data-video-fullscreen={fullscreen ? "true" : "false"}
       tabIndex={0}
       title="点击画面播放/暂停；聚焦播放器后长按空格 2× 加速"
       onMouseDown={(event) => event.stopPropagation()}
@@ -344,8 +408,36 @@ export default function VideoPlayer({ src, className, on_loaded_metadata }: Vide
               ))}
             </select>
           </label>
+          <button
+            type="button"
+            className="video-player-button video-player-fullscreen-button"
+            title={fullscreen ? "退出全屏 (Esc)" : "全屏播放"}
+            aria-label={fullscreen ? "退出全屏" : "全屏播放"}
+            data-video-fullscreen-toggle="true"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={toggle_fullscreen}
+          >
+            {fullscreen ? "退出全屏" : "全屏"}
+          </button>
         </div>
       </div>
     </div>
   );
+
+  // 全屏时通过 portal 渲染到 body，避免受编辑器缩放/裁切容器限制
+  if (fullscreen) {
+    return createPortal(
+      <div
+        className="video-fullscreen-layer"
+        data-video-fullscreen-layer="true"
+        onPointerDown={(event) => event.stopPropagation()}
+        onMouseDown={(event) => event.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
+      >
+        {player}
+      </div>,
+      document.body,
+    );
+  }
+  return player;
 }

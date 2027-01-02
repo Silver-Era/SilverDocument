@@ -7,6 +7,7 @@ import {
 } from "react";
 import { build_asset_url } from "../../shared/utils/asset";
 import { format_size } from "../../shared/utils/format";
+import FullscreenImage from "../../shared/components/FullscreenImage";
 import {
   carousel_aspect_ratio,
   carousel_drag_offset,
@@ -95,11 +96,25 @@ function GalleryLightbox({
   on_close: () => void;
   on_change: (index: number) => void;
 }) {
+  // 是否进入应用内沉浸全屏预览
+  const [fullscreen, set_fullscreen] = useState(false);
   const image = images[index];
   if (!image)
     return null;
   const url = image_url(image.hash);
   const name = image.name || "未命名图片";
+  if (fullscreen && url) {
+    return (
+      <FullscreenImage
+        src={url}
+        name={name}
+        position_text={`${index + 1} / ${images.length}`}
+        on_close={() => set_fullscreen(false)}
+        on_prev={images.length > 1 ? () => on_change((index - 1 + images.length) % images.length) : undefined}
+        on_next={images.length > 1 ? () => on_change((index + 1) % images.length) : undefined}
+      />
+    );
+  }
   return (
     <div
       className="gallery-lightbox"
@@ -141,6 +156,17 @@ function GalleryLightbox({
           <span className="gallery-lightbox-meta">
             {index + 1} / {images.length} · {format_size(image.size)}
           </span>
+          {url && (
+            <button
+              type="button"
+              className="gallery-lightbox-fullscreen"
+              title="全屏查看"
+              data-gallery-fullscreen="true"
+              onClick={() => set_fullscreen(true)}
+            >
+              全屏
+            </button>
+          )}
           <button type="button" className="gallery-lightbox-close" onClick={on_close}>
             关闭
           </button>

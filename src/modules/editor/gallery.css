@@ -498,7 +498,8 @@
   color: #b9c4d0;
 }
 
-.gallery-lightbox-close {
+.gallery-lightbox-close,
+.gallery-lightbox-fullscreen {
   flex-shrink: 0;
   padding: 3px 9px;
   border: 1px solid rgba(255, 255, 255, 0.3);
@@ -509,7 +510,8 @@
   cursor: pointer;
 }
 
-.gallery-lightbox-close:hover {
+.gallery-lightbox-close:hover,
+.gallery-lightbox-fullscreen:hover {
   background: rgba(255, 255, 255, 0.16);
 }
 

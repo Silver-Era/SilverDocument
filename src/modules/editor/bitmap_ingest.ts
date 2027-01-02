@@ -71,7 +71,8 @@ function initial_media_size(kind: SpecialAttachmentKind, dimensions: MediaDimens
       ? { width: 4, height: 3 }
       : { width: 16, height: 9 };
   const max_width = kind === "image" ? 240 : 320;
-  let width = Math.max(kind === "image" ? 96 : 160, Math.min(max_width, natural.width));
+  // 视频卡片需完整容纳自定义控制条按钮，初始最小宽度放宽至 240px
+  let width = Math.max(kind === "image" ? 96 : 240, Math.min(max_width, natural.width));
   // 高度按原始比例缩放并限制不超过 12 行
   const max_height = BITMAP_ROW_HEIGHT * 12;
   let height = width * (natural.height / natural.width);

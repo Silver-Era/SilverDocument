@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { build_asset_url } from "../../shared/utils/asset";
+import FullscreenImage from "../../shared/components/FullscreenImage";
 import VideoPlayer from "../../shared/components/VideoPlayer";
 import {
   BITMAP_ROW_HEIGHT,
@@ -52,6 +53,7 @@ export default function BitmapMixedReadOnly({
     [text_blocks_raw],
   );
   const wrapper_ref = useRef<HTMLDivElement | null>(null);
+  const [fullscreen_image, set_fullscreen_image] = useState<{ src: string; name: string } | null>(null);
   const cell_width = layout.cell_width;
   const row_height = layout.row_height || BITMAP_ROW_HEIGHT;
   const columns = layout.columns;
@@ -139,11 +141,30 @@ export default function BitmapMixedReadOnly({
               >
                 <div className="bitmap-attachment-body">
                   {placement.kind === "image" && (
-                    <img
-                      src={build_asset_url(placement.hash)}
-                      alt={placement.name}
-                      draggable={false}
-                    />
+                    <>
+                      <img
+                        src={build_asset_url(placement.hash)}
+                        alt={placement.name}
+                        draggable={false}
+                      />
+                      <button
+                        type="button"
+                        className="bitmap-readonly-fullscreen"
+                        title="全屏查看图片"
+                        data-bitmap-readonly-fullscreen="true"
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onMouseDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          set_fullscreen_image({
+                            src: build_asset_url(placement.hash),
+                            name: placement.name,
+                          });
+                        }}
+                      >
+                        全屏
+                      </button>
+                    </>
                   )}
                   {placement.kind === "video" && (
                     <VideoPlayer
@@ -157,6 +178,13 @@ export default function BitmapMixedReadOnly({
           </div>
         </div>
       </div>
+      {fullscreen_image && (
+        <FullscreenImage
+          src={fullscreen_image.src}
+          name={fullscreen_image.name}
+          on_close={() => set_fullscreen_image(null)}
+        />
+      )}
     </div>
   );
 }

@@ -9,6 +9,7 @@ import { Node, mergeAttributes } from "@tiptap/core";
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
 import { build_asset_url } from "../../shared/utils/asset";
 import { format_size } from "../../shared/utils/format";
+import FullscreenImage from "../../shared/components/FullscreenImage";
 import VideoPlayer from "../../shared/components/VideoPlayer";
 import {
   apply_asset_global_rename,
@@ -84,6 +85,8 @@ function AttachmentView({ editor, node, deleteNode, updateAttributes, selected }
   const [occupied_size, set_occupied_size] = useState<{ width: number; height: number } | null>(null);
   const [show_size_badge, set_show_size_badge] = useState(false);
   const [rename_error, set_rename_error] = useState<string | null>(null);
+  // 当前全屏查看的图片地址与名称
+  const [fullscreen_image, set_fullscreen_image] = useState<{ src: string; name: string } | null>(null);
   const resize_session_ref = useRef<ResizeSession | null>(null);
   const hide_badge_timer_ref = useRef<number | null>(null);
 
@@ -289,6 +292,18 @@ function AttachmentView({ editor, node, deleteNode, updateAttributes, selected }
           {!is_image && (
             <span className="attachment-name" title={display_name}>{display_name}</span>
           )}
+          {is_image && asset_url && (
+            <button
+              type="button"
+              className="attachment-tool"
+              title="全屏查看图片"
+              data-attachment-fullscreen="true"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => set_fullscreen_image({ src: asset_url, name: display_name })}
+            >
+              全屏
+            </button>
+          )}
           <button
             type="button"
             className="attachment-tool"
@@ -443,6 +458,13 @@ function AttachmentView({ editor, node, deleteNode, updateAttributes, selected }
           }}
         />
       </span>
+      {fullscreen_image && (
+        <FullscreenImage
+          src={fullscreen_image.src}
+          name={fullscreen_image.name}
+          on_close={() => set_fullscreen_image(null)}
+        />
+      )}
     </NodeViewWrapper>
   );
 }

@@ -212,18 +212,37 @@
   background: transparent;
 }
 
-.bitmap-attachment-body img,
-.bitmap-attachment-video {
+.bitmap-attachment-body img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
 }
 
-.bitmap-attachment-video video {
+/* 位图视频卡片：播放器铺满媒体区，视频弹性收缩，控制条换行后完整保留在卡片边框内 */
+.bitmap-attachment-body .video-player {
+  flex: 1 1 auto;
   width: 100%;
   height: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 0;
+}
+
+.bitmap-attachment-body .video-player-video {
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
   object-fit: contain;
+}
+
+.bitmap-attachment-body .video-player-controls {
+  flex-shrink: 0;
+  min-width: 0;
 }
 
 .bitmap-attachment-resize {
@@ -296,6 +315,26 @@
 [data-bitmap-readonly="true"] .bitmap-attachment-card {
   border-radius: var(--radius-sm);
   box-shadow: 0 0 0 1px var(--color-border), 0 1px 4px rgba(20, 30, 45, 0.1);
+}
+
+/* 阅读态位图图片卡片全屏按钮 */
+.bitmap-readonly-fullscreen {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 3;
+  padding: 1px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 3px;
+  background: rgba(16, 21, 28, 0.68);
+  color: #fff;
+  font-size: 10px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.bitmap-readonly-fullscreen:hover {
+  background: rgba(16, 21, 28, 0.88);
 }
 
 /* 拖拽限制设置面板 */

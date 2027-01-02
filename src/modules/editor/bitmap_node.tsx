@@ -9,6 +9,7 @@ import {
 import { Node, mergeAttributes } from "@tiptap/core";
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
 import { build_asset_url } from "../../shared/utils/asset";
+import FullscreenImage from "../../shared/components/FullscreenImage";
 import VideoPlayer from "../../shared/components/VideoPlayer";
 import {
   BITMAP_ATTACHMENT_INFO_HEIGHT,
@@ -311,6 +312,8 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getP
   // 拖拽预览与错误提示
   const [preview_placement, set_preview_placement] = useState<BitmapAttachmentPlacement | null>(null);
   const [error_text, set_error_text] = useState<string | null>(null);
+  // 当前全屏预览的图片附件
+  const [fullscreen_image, set_fullscreen_image] = useState<{ src: string; name: string } | null>(null);
   const [limit_panel_open, set_limit_panel_open] = useState(false);
   const [limit_draft, set_limit_draft] = useState<BitmapDragLimit | null>(null);
   const [limit_panel_anchor, set_limit_panel_anchor] = useState({ left: 0, top: 0 });
@@ -944,6 +947,22 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getP
                       <span className="bitmap-attachment-name" title={placement.name}>
                         {placement.name}
                       </span>
+                      {placement.kind === "image" && url && (
+                        <button
+                          type="button"
+                          className="bitmap-attachment-tool"
+                          title="全屏查看图片"
+                          data-bitmap-fullscreen="true"
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onMouseDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            set_fullscreen_image({ src: url, name: placement.name });
+                          }}
+                        >
+                          全屏
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="bitmap-attachment-tool"
@@ -1239,6 +1258,13 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getP
         >
           ×
         </button>
+      )}
+      {fullscreen_image && (
+        <FullscreenImage
+          src={fullscreen_image.src}
+          name={fullscreen_image.name}
+          on_close={() => set_fullscreen_image(null)}
+        />
       )}
     </NodeViewWrapper>
   );
