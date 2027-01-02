@@ -323,6 +323,18 @@ describe("bitmap_layout", () => {
     expect(second.layout.nodes.every((node) => node.attachments.length === 1)).toBe(true);
   });
 
+  it("新位图块插入附件不合并旧块且保持旧附件原位置", () => {
+    let layout = create_empty_bitmap_layout();
+    layout = insert_special_attachment(layout, "block_old", make_placement("old", 4, 30, 2, 10)).layout;
+    const inserted = insert_special_attachment(layout, "block_new", make_placement("fresh", 0, 0, 2, 10));
+    expect(inserted.merged_count).toBe(0);
+    expect(inserted.layout.nodes).toHaveLength(2);
+    const old_block = inserted.layout.nodes.find((node) => node.block_id === "block_old")!;
+    const new_block = inserted.layout.nodes.find((node) => node.block_id === "block_new")!;
+    expect(old_block.attachments[0]).toMatchObject({ uid: "old", row: 4, col: 30 });
+    expect(new_block.attachments[0]).toMatchObject({ uid: "fresh", row: 0, col: 0 });
+  });
+
   it("附件移动或删除后旧占用行自动回收并清理拖拽限制框", () => {
     let layout = create_empty_bitmap_layout();
     layout = insert_special_attachment(layout, "block_1", make_placement("a", 0, 0, 2, 6)).layout;

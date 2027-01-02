@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { JSONContent } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
-import { TextSelection } from "@tiptap/pm/state";
+import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { open } from "@tauri-apps/plugin-dialog";
 import { asset_import } from "../../shared/ipc/asset";
 import { parse_app_error } from "../../shared/ipc/error";
@@ -548,24 +548,21 @@ export default function RichTextEditor({
     editor.chain().focus().run();
   }
 
-  // 将图片/视频等特殊附件加入位图混排块（不存在则创建位图块）
+  // 将图片/视频等特殊附件加入位图混排块（始终跟随光标创建新的位图块，避免漂移至已有位图块）
   async function insert_special_assets(special_assets: AssetMeta[]) {
     if (!editor || special_assets.length === 0)
       return;
-    // 复用文档内已有位图块，否则在光标位置创建新的位图块
-    let target_block_id = "";
-    editor.state.doc.descendants((node) => {
-      if (!target_block_id && node.type.name === "bitmapMixedBlock" && typeof node.attrs.block_id === "string")
-        target_block_id = node.attrs.block_id;
-      return !target_block_id;
-    });
-    if (!target_block_id) {
-      target_block_id = create_bitmap_id("block");
-      editor
-        .chain()
-        .focus()
-        .insertContent({ type: "bitmapMixedBlock", attrs: { block_id: target_block_id, text_blocks: [] } })
-        .run();
+    const target_block_id = create_bitmap_id("block");
+    const block_node = {
+      type: "bitmapMixedBlock",
+      attrs: { block_id: target_block_id, text_blocks: [] },
+    };
+    const selection = editor.state.selection;
+    // 若当前选中了块级节点（如已有位图块），在其后插入新块，避免替换选中内容
+    if (selection instanceof NodeSelection && selection.node.isBlock) {
+      editor.chain().focus().insertContentAt(selection.to, block_node).run();
+    } else {
+      editor.chain().focus().insertContent(block_node).run();
     }
     const current_layout = get_editor_bitmap_layout(editor);
     const next_layout = await add_special_assets_to_layout(current_layout, target_block_id, special_assets);
