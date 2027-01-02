@@ -44,6 +44,7 @@ import {
 import { EDITOR_EXTENSIONS } from "./extensions";
 import {
   EDITOR_TOOL_MAP,
+  tool_image_icon,
   type EditorToolMeta,
 } from "./editor_tools";
 import { asset_to_gallery_image, is_image_asset } from "./gallery_utils";
@@ -1091,7 +1092,7 @@ export default function RichTextEditor({
                 set_color_menu_open(false);
               }}
             >
-              <span className="toolbar-font-size-symbol">A</span>
+              {tool_image_icon("fontSize")}
               <span className="toolbar-font-size-value">{current_font_size_label}</span>
               <span className="toolbar-dropdown-arrow">▾</span>
             </button>
@@ -1145,18 +1146,11 @@ export default function RichTextEditor({
                 set_font_size_menu_open(false);
               }}
             >
-              <span className="toolbar-text-color-symbol">
-                <span
-                  className="toolbar-text-color-letter"
-                  style={{ color: current_color || "var(--color-ink)" }}
-                >
-                  A
-                </span>
-                <span
-                  className="toolbar-text-color-bar"
-                  style={{ background: current_color || "var(--color-ink)" }}
-                />
-              </span>
+              {tool_image_icon("textColor")}
+              <span
+                className="toolbar-text-color-status"
+                style={{ background: current_color || "var(--color-ink)" }}
+              />
               <span className="toolbar-dropdown-arrow">▾</span>
             </button>
             {color_menu_open && (

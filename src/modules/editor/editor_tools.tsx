@@ -16,7 +16,7 @@ for (const [path, url] of Object.entries(TOOL_ICON_MODULES)) {
 }
 
 // 构造图片工具图标（无对应图片时返回 null 以回退内置 SVG）
-function tool_image_icon(id: string): ReactNode | null {
+export function tool_image_icon(id: string): ReactNode | null {
   const url = TOOL_ICON_URLS[id];
   if (!url)
     return null;

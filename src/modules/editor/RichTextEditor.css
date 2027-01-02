@@ -232,17 +232,17 @@
   cursor: progress;
 }
 
-/* 字号与文字颜色基础工具（暂用文本符号替代图片图标） */
+/* 字号与文字颜色基础工具（统一纯黑线性图片图标） */
 .toolbar-font-size-trigger {
   gap: 3px;
   padding: 0 6px;
 }
 
-.toolbar-font-size-symbol {
-  font-family: Georgia, "Times New Roman", serif;
-  font-size: 15px;
-  font-weight: 700;
-  line-height: 1;
+.toolbar-font-size-trigger .tool-icon,
+.toolbar-text-color-trigger .tool-icon {
+  display: block;
+  width: 18px;
+  height: 18px;
 }
 
 .toolbar-font-size-value {
@@ -258,26 +258,13 @@
   padding: 0 6px;
 }
 
-.toolbar-text-color-symbol {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 1px;
-  line-height: 1;
-}
-
-.toolbar-text-color-letter {
-  font-family: Georgia, "Times New Roman", serif;
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 1;
-}
-
-.toolbar-text-color-bar {
-  display: block;
-  width: 15px;
-  height: 2px;
-  border-radius: 1px;
+.toolbar-text-color-status {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border: 1px solid rgba(20, 30, 45, 0.18);
+  border-radius: 50%;
+  box-sizing: border-box;
 }
 
 .toolbar-font-size-menu {
