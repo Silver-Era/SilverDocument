@@ -219,7 +219,7 @@
   object-fit: contain;
 }
 
-/* 位图视频卡片：播放器铺满媒体区，视频弹性收缩，控制条换行后完整保留在卡片边框内 */
+/* 位图视频卡片：视频铺满整个媒体区，悬浮控制条按卡片宽度自适应排布 */
 .bitmap-attachment-body .video-player {
   flex: 1 1 auto;
   width: 100%;
@@ -238,11 +238,6 @@
   height: 100%;
   max-height: none;
   object-fit: contain;
-}
-
-.bitmap-attachment-body .video-player-controls {
-  flex-shrink: 0;
-  min-width: 0;
 }
 
 .bitmap-attachment-resize {

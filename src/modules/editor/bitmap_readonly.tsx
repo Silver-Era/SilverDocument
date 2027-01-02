@@ -170,6 +170,7 @@ export default function BitmapMixedReadOnly({
                     <VideoPlayer
                       className="bitmap-attachment-video"
                       src={build_asset_url(placement.hash)}
+                      overlay_controls
                     />
                   )}
                 </div>

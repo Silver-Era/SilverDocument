@@ -8,6 +8,8 @@
   background: #000;
   overflow: hidden;
   outline: none;
+  /* 以播放器宽度作为容器查询基准，控制条按可用宽度自适应排布 */
+  container-type: inline-size;
 }
 
 .video-player:focus-visible {
@@ -18,7 +20,7 @@
   position: absolute;
   top: 6px;
   right: 6px;
-  z-index: 2;
+  z-index: 4;
   padding: 1px 7px;
   border-radius: 999px;
   background: rgba(24, 32, 42, 0.82);
@@ -51,6 +53,28 @@
   font-size: 11px;
   line-height: 1.4;
   user-select: none;
+  box-sizing: border-box;
+}
+
+/* 固定尺寸卡片/全屏：控制条悬浮于画面底部，视频铺满整个播放器且无黑边 */
+.video-player-overlay .video-player-controls {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+  padding: 10px 6px 4px;
+  background: linear-gradient(
+    to top,
+    rgba(6, 10, 16, 0.9) 0%,
+    rgba(6, 10, 16, 0.62) 58%,
+    rgba(6, 10, 16, 0) 100%
+  );
+  pointer-events: none;
+}
+
+.video-player-overlay .video-player-controls > * {
+  pointer-events: auto;
 }
 
 .video-player-progress {
@@ -70,12 +94,28 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  gap: 3px 6px;
+  min-width: 0;
+}
+
+.video-player-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 3px 4px;
   min-width: 0;
 }
 
+.video-player-group-meta {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
 .video-player-button {
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   padding: 1px 6px;
   border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 3px;
@@ -85,6 +125,14 @@
   line-height: 1.5;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.video-player-button-icon {
+  line-height: 1;
+}
+
+.video-player-button-label {
+  white-space: nowrap;
 }
 
 .video-player-button:hover:not(:disabled) {
@@ -100,7 +148,6 @@
 
 .video-player-time {
   flex-shrink: 0;
-  margin-left: auto;
   color: #b9c4d0;
   font-family: "Cascadia Code", Consolas, monospace;
   font-size: 10px;
@@ -135,6 +182,63 @@
   border-color: var(--color-accent);
 }
 
+/* 中等及以下宽度：隐藏按钮文字与倍速标题，以图标+短标签保持控制条单行紧凑排布 */
+@container (max-width: 420px) {
+  .video-player-overlay .video-player-controls {
+    padding: 10px 5px 4px;
+  }
+
+  .video-player-row {
+    gap: 2px 4px;
+  }
+
+  .video-player-button {
+    gap: 0;
+    padding: 1px 5px;
+  }
+
+  .video-player-button-label {
+    display: none;
+  }
+
+  .video-player-rate-title {
+    display: none;
+  }
+}
+
+/* 窄宽度：进一步收紧字号与间距，确保全部控件仍完整同屏显示 */
+@container (max-width: 300px) {
+  .video-player-overlay .video-player-controls {
+    padding: 8px 4px 4px;
+  }
+
+  .video-player-controls {
+    font-size: 10px;
+  }
+
+  .video-player-row {
+    gap: 2px 3px;
+  }
+
+  .video-player-group {
+    gap: 2px 3px;
+  }
+
+  .video-player-button {
+    padding: 1px 4px;
+    font-size: 10px;
+  }
+
+  .video-player-time {
+    font-size: 9px;
+  }
+
+  .video-player-rate {
+    padding: 0 1px;
+    font-size: 9px;
+  }
+}
+
 /* 应用内沉浸全屏遮罩 */
 .video-fullscreen-layer {
   position: fixed;
@@ -163,8 +267,4 @@
   height: 100%;
   max-height: none;
   object-fit: contain;
-}
-
-.video-player-fullscreen .video-player-controls {
-  flex-shrink: 0;
 }

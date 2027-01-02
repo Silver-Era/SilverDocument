@@ -1098,7 +1098,7 @@ function BitmapMixedBlockView({ editor, node, updateAttributes, deleteNode, getP
                       <img src={url} alt={placement.name} draggable={false} />
                     )}
                     {placement.kind === "video" && (
-                      <VideoPlayer className="bitmap-attachment-video" src={url} />
+                      <VideoPlayer className="bitmap-attachment-video" src={url} overlay_controls />
                     )}
                   </div>
                   <span

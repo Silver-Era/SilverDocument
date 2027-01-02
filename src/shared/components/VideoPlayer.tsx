@@ -23,10 +23,17 @@ interface VideoPlayerProps {
   className?: string;
   // 元数据加载完成回调（如编辑器附件读取视频原始宽度）
   on_loaded_metadata?: (video: HTMLVideoElement) => void;
+  // 是否将控制条悬浮叠加在画面上（固定尺寸卡片与全屏遮罩使用）
+  overlay_controls?: boolean;
 }
 
 // 通用视频播放器：进度拖动、重播、倍速、±5 秒跳转与播放暂停
-export default function VideoPlayer({ src, className, on_loaded_metadata }: VideoPlayerProps) {
+export default function VideoPlayer({
+  src,
+  className,
+  on_loaded_metadata,
+  overlay_controls = false,
+}: VideoPlayerProps) {
   const wrapper_ref = useRef<HTMLDivElement | null>(null);
   const video_ref = useRef<HTMLVideoElement | null>(null);
   const [playing, set_playing] = useState(false);
@@ -273,7 +280,7 @@ export default function VideoPlayer({ src, className, on_loaded_metadata }: Vide
   const player = (
     <div
       ref={wrapper_ref}
-      className={`video-player${boosting ? " video-player-boosting" : ""}${fullscreen ? " video-player-fullscreen" : ""}`}
+      className={`video-player${boosting ? " video-player-boosting" : ""}${overlay_controls || fullscreen ? " video-player-overlay" : ""}${fullscreen ? " video-player-fullscreen" : ""}`}
       data-video-player="true"
       data-video-boosting={boosting ? "true" : "false"}
       data-video-fullscreen={fullscreen ? "true" : "false"}
@@ -343,82 +350,89 @@ export default function VideoPlayer({ src, className, on_loaded_metadata }: Vide
           }}
         />
         <div className="video-player-row">
-          <button
-            type="button"
-            className="video-player-button"
-            title={playing ? "暂停" : "播放"}
-            aria-label={playing ? "暂停" : "播放"}
-            data-video-play="true"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => void toggle_play()}
-          >
-            {playing ? "⏸ 暂停" : "▶ 播放"}
-          </button>
-          <button
-            type="button"
-            className="video-player-button"
-            title="从头重播"
-            aria-label="重播"
-            data-video-replay="true"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => void replay()}
-          >
-            ↺ 重播
-          </button>
-          <button
-            type="button"
-            className="video-player-button"
-            title="后退 5 秒"
-            aria-label="后退 5 秒"
-            data-video-back="true"
-            disabled={duration <= 0}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => jump(-5)}
-          >
-            -5s
-          </button>
-          <button
-            type="button"
-            className="video-player-button"
-            title="前进 5 秒"
-            aria-label="前进 5 秒"
-            data-video-forward="true"
-            disabled={duration <= 0}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => jump(5)}
-          >
-            +5s
-          </button>
-          <span className="video-player-time" data-video-time="true">
-            {format_media_time(display_time)} / {format_media_time(duration)}
-          </span>
-          <label className="video-player-rate-label" title="播放速度">
-            <span className="video-player-rate-title">倍速</span>
-            <select
-              className="video-player-rate"
-              aria-label="播放速度"
-              data-video-rate="true"
-              value={rate}
-              onChange={(event) => change_rate(Number(event.target.value))}
+          <div className="video-player-group video-player-group-playback">
+            <button
+              type="button"
+              className="video-player-button"
+              title={playing ? "暂停" : "播放"}
+              aria-label={playing ? "暂停" : "播放"}
+              data-video-play="true"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => void toggle_play()}
             >
-              {VIDEO_PLAYBACK_RATES.map((value) => (
-                <option key={value} value={value}>
-                  {value}×
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            type="button"
-            className="video-player-button video-player-fullscreen-button"
-            title={fullscreen ? "退出全屏 (Esc)" : "全屏播放"}
-            aria-label={fullscreen ? "退出全屏" : "全屏播放"}
-            data-video-fullscreen-toggle="true"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={toggle_fullscreen}
-          >
-            {fullscreen ? "退出全屏" : "全屏"}
-          </button>
+              <span className="video-player-button-icon" aria-hidden="true">{playing ? "⏸" : "▶"}</span>
+              <span className="video-player-button-label">{playing ? "暂停" : "播放"}</span>
+            </button>
+            <button
+              type="button"
+              className="video-player-button"
+              title="从头重播"
+              aria-label="重播"
+              data-video-replay="true"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => void replay()}
+            >
+              <span className="video-player-button-icon" aria-hidden="true">↺</span>
+              <span className="video-player-button-label">重播</span>
+            </button>
+            <button
+              type="button"
+              className="video-player-button"
+              title="后退 5 秒"
+              aria-label="后退 5 秒"
+              data-video-back="true"
+              disabled={duration <= 0}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => jump(-5)}
+            >
+              -5s
+            </button>
+            <button
+              type="button"
+              className="video-player-button"
+              title="前进 5 秒"
+              aria-label="前进 5 秒"
+              data-video-forward="true"
+              disabled={duration <= 0}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => jump(5)}
+            >
+              +5s
+            </button>
+          </div>
+          <div className="video-player-group video-player-group-meta">
+            <span className="video-player-time" data-video-time="true">
+              {format_media_time(display_time)} / {format_media_time(duration)}
+            </span>
+            <label className="video-player-rate-label" title="播放速度">
+              <span className="video-player-rate-title">倍速</span>
+              <select
+                className="video-player-rate"
+                aria-label="播放速度"
+                data-video-rate="true"
+                value={rate}
+                onChange={(event) => change_rate(Number(event.target.value))}
+              >
+                {VIDEO_PLAYBACK_RATES.map((value) => (
+                  <option key={value} value={value}>
+                    {value}×
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="video-player-button video-player-fullscreen-button"
+              title={fullscreen ? "退出全屏 (Esc)" : "全屏播放"}
+              aria-label={fullscreen ? "退出全屏" : "全屏播放"}
+              data-video-fullscreen-toggle="true"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={toggle_fullscreen}
+            >
+              <span className="video-player-button-icon" aria-hidden="true">⤢</span>
+              <span className="video-player-button-label">{fullscreen ? "退出全屏" : "全屏"}</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
